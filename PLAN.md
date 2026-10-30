@@ -68,6 +68,18 @@ Introduce a local helper that translates automation requests into Firefox WebDri
 
 Choose the backend after a small proof of concept demonstrates the required interactions and preserves permission checks, site restrictions, and session isolation. Do not silently treat unavailable automation operations as successful.
 
+## Windows support
+
+The sidebar and most helper logic are cross-platform, but the current native-host installer supports Linux only. Windows support requires implementation and testing on Windows:
+
+1. **Native host installation:** Generate a Windows launcher and native messaging manifest, and register the manifest under the current user's `Software\Mozilla\NativeMessagingHosts\claude_firefox_helper` registry key. Preserve the extension ID in `allowed_extensions`, handle existing registrations safely, and document installation and removal. Firefox supports a batch launcher for native hosts; quote paths carefully, including paths with spaces and non-ASCII characters.
+2. **Private MCP bridge:** Replace the Unix socket path with a unique Windows named pipe when running on Windows. Retain the per-helper authentication token, review pipe access permissions, and test concurrent helpers and cleanup.
+3. **Claude Code discovery and launch:** Find the Windows Claude Code installation and handle its executable or launcher form. A `.cmd` or `.bat` launcher needs an appropriate Windows process invocation; handle quoting safely and continue sending prompts through standard input.
+4. **Process lifecycle and temporary directories:** Verify how Firefox's Windows Job object, sidebar closure, helper crashes, and Claude termination affect child processes. Normal cleanup should remove conversation directories; consider how to safely handle leftovers after forced termination, when cleanup handlers may not run.
+5. **Windows validation:** Test installation, registration, connection and reconnect, sign-in, streaming and session resumption, model and effort settings, new-chat cleanup, tool approvals and results, multiple windows, and uninstallation. Check paths with spaces and non-ASCII characters, as well as the existing Python ZIP builder.
+
+References: [Mozilla native messaging and Windows setup](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging), [Node.js named pipes](https://nodejs.org/api/net.html#ipc-support), and [Node.js child processes on Windows](https://nodejs.org/api/child_process.html#spawning-bat-and-cmd-files-on-windows).
+
 ## Implementation order
 
 1. Completed: replace the extension login screen with helper connection status, register a Linux native host, and verify a Firefox-to-helper handshake.
