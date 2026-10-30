@@ -28,6 +28,7 @@ const toolDetailsUrl = document.querySelector("#tool-details-url");
 const toolDetailsOperationLabel = document.querySelector("#tool-details-operation-label");
 const toolDetailsOperation = document.querySelector("#tool-details-operation");
 const toolDetailsOutcome = document.querySelector("#tool-details-outcome");
+const toolDetailsOutput = document.querySelector("#tool-details-output");
 let toolQueue = [];
 let currentTool = null;
 let connection;
@@ -100,7 +101,10 @@ function addToolEntry(request, ok, result, pageUrl) {
     toolDetailsOperationLabel.textContent = isScript ? "Script" : "Overview scope";
     toolDetailsOperation.textContent = isScript ? (request.arguments?.code || "No script provided") :
       (request.arguments?.selector ? `CSS selector: ${request.arguments.selector}` : "Whole page");
-    toolDetailsOutcome.textContent = ok ? "Completed" : `Not completed: ${String(result).slice(0, 2000)}`;
+    toolDetailsOutcome.textContent = ok ? "Completed" : "Not completed";
+    // Format complete JSON for readability; truncated output and errors stay as sent.
+    try { toolDetailsOutput.textContent = JSON.stringify(JSON.parse(result), null, 2); }
+    catch (_) { toolDetailsOutput.textContent = result; }
     toolDetails.showModal();
   });
   messages.append(button);
@@ -219,10 +223,10 @@ function answerTool(request, ok, text) {
       turn.output.remove();
       turn.output = null;
     }
-    addToolEntry(request, ok, text, turn.tab?.url);
-    turn.afterTool = true;
     const value = String(text);
     const bounded = value.length > 60000 ? value.slice(0, 60000) + "\n[Output truncated by the extension.]" : value;
+    addToolEntry(request, ok, bounded, turn.tab?.url);
+    turn.afterTool = true;
     connection.postMessage({ type: "tool_response", id: request.id, requestId: request.requestId, ok, text: bounded });
   }
 }
@@ -332,7 +336,7 @@ async function executeTool(request, mayRequestPermission) {
       try { const parsed = JSON.parse(value); if (parsed.error) throw new Error(parsed.error); value = parsed; }
       catch (error) { if (!(error instanceof SyntaxError)) throw error; }
     }
-    answerTool(request, true, JSON.stringify(value === undefined ? null : value));
+    answerTool(request, true, request.name === "page_overview" && typeof value === "string" ? value : JSON.stringify(value === undefined ? null : value));
   } catch (error) {
     answerTool(request, false, error.message || String(error));
   } finally {

@@ -84,7 +84,7 @@ function pageOverview(selector) {
     return null;
   }
 
-  const items = [];
+  const lines = [];
   const included = new Map();
   for (const record of records) {
     const element = record.element;
@@ -93,26 +93,33 @@ function pageOverview(selector) {
       ((element.tagName === "DIV" || element.tagName === "P") && record.textLength >= 300 &&
        (!record.parent || record.parent.textLength < 300 || record.parent.element === root));
     if (!isInteresting) continue;
-    if (items.length >= maxItems) { truncated = true; break; }
+    if (lines.length >= maxItems) { truncated = true; break; }
     let ancestor = record.parent;
     while (ancestor && !included.has(ancestor)) ancestor = ancestor.parent;
-    const item = { depth: ancestor ? included.get(ancestor) + 1 : 0, tag: element.localName, selector: selectorFor(element), textLength: record.textLength };
-    if (element.id) item.id = element.id.slice(0, 120);
-    if (element.classList.length) item.classes = Array.from(element.classList).slice(0, 5).map((name) => name.slice(0, 80));
-    if (role) item.role = role.slice(0, 80);
+    const depth = ancestor ? included.get(ancestor) + 1 : 0;
+    const nodeSelector = selectorFor(element);
+    const details = [];
+    if (nodeSelector) details.push(`selector: ${JSON.stringify(nodeSelector)}`);
+    else details.push("no unique selector found");
+    if (element.id) details.push(`id: ${JSON.stringify(element.id.slice(0, 120))}`);
+    if (element.classList.length) details.push(`classes: ${JSON.stringify(Array.from(element.classList).slice(0, 5).map((name) => name.slice(0, 80)).join(" "))}`);
+    if (role) details.push(`role: ${JSON.stringify(role.slice(0, 80))}`);
     const label = element.getAttribute("aria-label") || element.getAttribute("alt") || element.getAttribute("title");
-    if (label) item.label = label.slice(0, 160);
-    if (record.preview) item.preview = record.preview;
-    if (element.tagName === "A" && element.hasAttribute("href")) item.href = element.href.slice(0, 500);
-    if (record.links) item.links = record.links;
-    if (record.controls) item.controls = record.controls;
-    items.push(item);
-    included.set(record, item.depth);
+    if (label) details.push(`label: ${JSON.stringify(label.slice(0, 160))}`);
+    if (record.textLength) details.push(`${record.textLength} text characters`);
+    if (record.links && element.tagName !== "A") details.push(`${record.links} links`);
+    if (record.controls) details.push(`${record.controls} controls`);
+    if (element.tagName === "A" && element.hasAttribute("href")) details.push(`href: ${JSON.stringify(element.href.slice(0, 500))}`);
+    if (record.preview) details.push(`text: ${JSON.stringify(record.preview)}`);
+    lines.push(`${"  ".repeat(depth)}- ${element.localName} (${details.join("; ")})`);
+    included.set(record, depth);
   }
-  const result = { url: location.href.slice(0, 2000), title: document.title.slice(0, 500), scope: selector || "document", items, truncated };
-  // Keep the entire JSON result within the sidebar's tool-response limit.
-  while (items.length && JSON.stringify(result).length > maxOutput) { items.pop(); result.truncated = true; }
-  return result;
+  const header = [`Page: ${JSON.stringify(document.title.slice(0, 500))}`, `URL: ${JSON.stringify(location.href.slice(0, 2000))}`, `Scope: ${JSON.stringify(selector || "document")}`, ""];
+  const notice = "[Overview truncated by the extension.]";
+  // Reserve space for a truncation notice and keep the response below the relay limit.
+  while (lines.length && [...header, ...lines, notice].join("\n").length > maxOutput) { lines.pop(); truncated = true; }
+  if (truncated) lines.push(notice);
+  return [...header, ...lines].join("\n");
 }
 
 window.pageOverview = pageOverview;
