@@ -1,0 +1,309 @@
+#!/usr/bin/env node
+"use strict";
+
+const os = require("node:os");
+const path = require("node:path");
+const fs = require("node:fs");
+const net = require("node:net");
+const { randomBytes } = require("node:crypto");
+const { spawn } = require("node:child_process");
+const { createInterface } = require("node:readline");
+const { TextDecoder } = require("node:util");
+const MAX_MESSAGE_BYTES = 1024 * 1024;
+const MAX_PROMPT_BYTES = 16 * 1024 * 1024;
+const MAX_CHUNK_UNITS = 32 * 1024;
+const MODELS = new Set(["sonnet", "opus", "haiku"]);
+const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const littleEndian = os.endianness() === "LE";
+const decoder = new TextDecoder("utf-8", { fatal: true });
+let pending = Buffer.alloc(0);
+let expectedLength = null;
+let active = null;
+let sessionId = null;
+let incoming = null;
+let rejectedId = null;
+// Keep a private working directory for the current conversation.
+let workingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-"));
+// Keep bridge files separate so Claude's working directory starts empty.
+const bridgeDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-bridge-"));
+const socketPath = path.join(bridgeDirectory, "mcp.sock");
+const token = randomBytes(32).toString("hex");
+const toolRequests = new Map();
+const bridge = net.createServer((socket) => {
+  let buffer = "";
+  socket.setEncoding("utf8");
+  socket.on("error", () => {});
+  socket.on("data", (chunk) => {
+    buffer += chunk;
+    if (buffer.length > 512 * 1024) return socket.destroy();
+    const end = buffer.indexOf("\n");
+    if (end < 0) return;
+    socket.removeAllListeners("data");
+    let request;
+    try { request = JSON.parse(buffer.slice(0, end)); } catch { return socket.destroy(); }
+    if (request.token !== token || !active || typeof request.id !== "string" || request.id.length > 100 ||
+        !["page_overview", "execute_script"].includes(request.name) || !request.arguments ||
+        typeof request.arguments !== "object" || Array.isArray(request.arguments) || toolRequests.has(request.id)) {
+      return socket.end(JSON.stringify({ ok: false, text: "Invalid or inactive browser tool request." }) + "\n");
+    }
+    const relay = { type: "tool_request", id: active.id, requestId: request.id, name: request.name, arguments: request.arguments };
+    if (Buffer.byteLength(JSON.stringify(relay), "utf8") > MAX_MESSAGE_BYTES) {
+      return socket.end(JSON.stringify({ ok: false, text: "Browser tool request is too large." }) + "\n");
+    }
+    toolRequests.set(request.id, { socket, turnId: active.id });
+    socket.on("close", () => toolRequests.delete(request.id));
+    writeMessage(relay);
+  });
+});
+const bridgeReady = new Promise((resolve, reject) => {
+  bridge.once("error", reject);
+  bridge.listen(socketPath, resolve);
+});
+// CLI discovers only this explicit MCP server; the token and socket stay in a private directory.
+const mcpConfigPath = path.join(bridgeDirectory, "mcp.json");
+fs.writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { firefox: {
+  command: process.execPath, args: [path.join(__dirname, "browser-mcp.js")],
+  env: { CLAUDE_FIREFOX_SOCKET: socketPath, CLAUDE_FIREFOX_TOKEN: token },
+} } }), { mode: 0o600 });
+
+// Write a native-messaging JSON frame without mixing diagnostic output into stdout.
+function writeMessage(message) {
+  const payload = Buffer.from(JSON.stringify(message), "utf8");
+  if (payload.length > MAX_MESSAGE_BYTES) throw new Error("Native response exceeds size limit");
+  const header = Buffer.alloc(4);
+  if (littleEndian) header.writeUInt32LE(payload.length); else header.writeUInt32BE(payload.length);
+  process.stdout.write(Buffer.concat([header, payload]));
+}
+
+// Prefer the standard Claude Code install location, then the inherited PATH.
+function claudeCommand() {
+  if (process.env.CLAUDE_FIREFOX_CLI) return process.env.CLAUDE_FIREFOX_CLI;
+  const installed = path.join(os.homedir(), ".local", "bin", "claude");
+  try { fs.accessSync(installed, fs.constants.X_OK); return installed; } catch { return "claude"; }
+}
+
+// Launch one tool-free CLI turn and forward its streamed text and final result.
+async function startChat(message) {
+  const { id, prompt, model, effort } = message;
+  if (typeof id !== "string" || id.length > 100 || !id ||
+      typeof prompt !== "string" || !prompt.trim() || Buffer.byteLength(prompt) > MAX_PROMPT_BYTES ||
+      !MODELS.has(model) || !EFFORTS.has(effort)) {
+    writeMessage({ type: "chat_error", id: typeof id === "string" ? id : "", error: "Invalid chat request." });
+    return;
+  }
+  if (active) {
+    writeMessage({ type: "chat_error", id, error: "A message is already being processed." });
+    return;
+  }
+  // Reserve the turn while waiting for the local bridge to listen.
+  const reservation = { id, child: null };
+  active = reservation;
+  try { await bridgeReady; } catch (error) {
+    active = null;
+    writeMessage({ type: "chat_error", id, error: `Could not start browser tool bridge: ${error.message}` });
+    return;
+  }
+  if (active !== reservation) return;
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "--model", model, "--effort", effort, "--tools", "", "--no-chrome",
+    "--strict-mcp-config", "--mcp-config", mcpConfigPath,
+    "--allowedTools", "mcp__firefox__page_overview,mcp__firefox__execute_script",
+    "--settings", '{"disableAllHooks":true}', "--disable-slash-commands"];
+  if (sessionId) args.push("--resume", sessionId);
+  const env = { ...process.env };
+  delete env.CLAUDECODE;
+  let child;
+  try {
+    child = spawn(claudeCommand(), args, { cwd: workingDirectory, env, stdio: ["pipe", "pipe", "pipe"] });
+  } catch (error) {
+    active = null;
+    writeMessage({ type: "chat_error", id, error: `Could not start Claude Code: ${error.message}` });
+    return;
+  }
+  const turn = { child, id, stderr: "", result: null, streamed: false, error: null };
+  active = turn;
+  writeMessage({ type: "chat_started", id });
+  // Pipe the prompt rather than exposing it in argv or hitting argument limits.
+  child.stdin.on("error", (error) => {
+    if (error.code !== "EPIPE") turn.error = `Could not send prompt to Claude Code: ${error.message}`;
+  });
+  child.stdin.end(prompt, "utf8");
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => { turn.stderr = (turn.stderr + chunk).slice(-8192); });
+  child.on("error", (error) => { turn.error = error.code === "ENOENT" ? "Claude Code was not found. Install it and sign in with `claude`." : `Could not start Claude Code: ${error.message}`; });
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  lines.on("line", (line) => {
+    let event;
+    try { event = JSON.parse(line); } catch { return; }
+    const delta = event?.type === "stream_event" && event.event?.type === "content_block_delta" && event.event.delta?.type === "text_delta" ? event.event.delta.text : null;
+    if (typeof delta === "string" && delta) {
+      turn.streamed = true;
+      for (let i = 0; i < delta.length; i += 16384) writeMessage({ type: "chat_delta", id, text: delta.slice(i, i + 16384) });
+    }
+    if (event?.type === "result") turn.result = event;
+  });
+  child.on("close", (code, signal) => {
+    if (active !== turn) return;
+    active = null;
+    // Resolve outstanding browser requests if the CLI finishes or fails.
+    for (const [requestId, request] of toolRequests) {
+      if (request.turnId === id) {
+        request.socket.end(JSON.stringify({ ok: false, text: "Claude's turn ended." }) + "\n");
+        toolRequests.delete(requestId);
+      }
+    }
+    const result = turn.result;
+    if (turn.error || code !== 0 || !result || result.is_error) {
+      const reason = turn.error || (result?.is_error && typeof result.result === "string" && result.result) || turn.stderr.trim() || (signal ? `Claude Code stopped (${signal}).` : `Claude Code failed (exit ${code}).`);
+      writeMessage({ type: "chat_error", id, error: String(reason).slice(0, 8192) });
+      return;
+    }
+    if (!turn.streamed && typeof result.result === "string") {
+      for (let i = 0; i < result.result.length; i += 16384) writeMessage({ type: "chat_delta", id, text: result.result.slice(i, i + 16384) });
+    }
+    if (typeof result.session_id === "string" && /^[0-9a-f-]{36}$/i.test(result.session_id)) sessionId = result.session_id;
+    writeMessage({ type: "chat_done", id });
+  });
+}
+
+// Assemble an ordered, size-limited prompt before starting the CLI.
+function handleMessage(message) {
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    return writeMessage({ type: "error", error: "Unsupported message" });
+  }
+  if (message.type === "ping" && typeof message.id === "string") {
+    return writeMessage({ type: "pong", id: message.id });
+  }
+  if (message.type === "new_chat") {
+    const id = typeof message.id === "string" && message.id.length <= 100 ? message.id : "";
+    if (!id || active || incoming) {
+      return writeMessage({ type: "new_chat_error", id, error: active || incoming ? "A message is already being processed." : "Invalid new chat request." });
+    }
+    // Replace the working directory and forget the session before acknowledging the reset.
+    let nextDirectory;
+    try {
+      nextDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-"));
+      fs.rmSync(workingDirectory, { recursive: true, force: true });
+    } catch (error) {
+      if (nextDirectory) {
+        try { fs.rmSync(nextDirectory, { recursive: true, force: true }); } catch (_) {}
+      }
+      return writeMessage({ type: "new_chat_error", id, error: `Could not start a new chat: ${error.message}` });
+    }
+    workingDirectory = nextDirectory;
+    sessionId = null;
+    rejectedId = null;
+    return writeMessage({ type: "new_chat_done", id });
+  }
+  if (message.type === "tool_response") {
+    const request = toolRequests.get(message.requestId);
+    if (request && active && request.turnId === active.id && message.id === active.id &&
+        typeof message.ok === "boolean" && typeof message.text === "string" && message.text.length <= 300000) {
+      toolRequests.delete(message.requestId);
+      request.socket.end(JSON.stringify({ ok: message.ok, text: message.text }) + "\n");
+    }
+    return;
+  }
+  if (message.type === "chat_start") {
+    const { id, model, effort, bytes } = message;
+    if (typeof id !== "string" || !id || id.length > 100 || !MODELS.has(model) || !EFFORTS.has(effort) ||
+        !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > MAX_PROMPT_BYTES || active || incoming) {
+      if (typeof id === "string" && id.length <= 100) rejectedId = id;
+      return writeMessage({ type: "chat_error", id: typeof id === "string" && id.length <= 100 ? id : "", error: active || incoming ? "A message is already being processed." : "Invalid or oversized chat request." });
+    }
+    rejectedId = null;
+    incoming = { id, model, effort, bytes, received: 0, next: 0, chunks: [] };
+    return;
+  }
+  if ((message.type === "chat_chunk" || message.type === "chat_end") && message.id === rejectedId) return;
+  if (message.type === "chat_chunk") {
+    if (!incoming || message.id !== incoming.id) return;
+    if (message.index !== incoming.next || typeof message.text !== "string" || !message.text.length || message.text.length > MAX_CHUNK_UNITS) {
+      const id = incoming.id;
+      incoming = null;
+      rejectedId = id;
+      return writeMessage({ type: "chat_error", id, error: "Invalid prompt chunk." });
+    }
+    incoming.received += Buffer.byteLength(message.text, "utf8");
+    if (incoming.received > incoming.bytes || incoming.received > MAX_PROMPT_BYTES) {
+      const id = incoming.id;
+      incoming = null;
+      rejectedId = id;
+      return writeMessage({ type: "chat_error", id, error: "Prompt exceeds its declared size." });
+    }
+    incoming.chunks.push(message.text);
+    incoming.next++;
+    return;
+  }
+  if (message.type === "chat_end") {
+    if (!incoming || message.id !== incoming.id) return;
+    const transfer = incoming;
+    incoming = null;
+    if (message.chunks !== transfer.next || transfer.received !== transfer.bytes) {
+      return writeMessage({ type: "chat_error", id: transfer.id, error: "Incomplete prompt transfer." });
+    }
+    return startChat({ id: transfer.id, model: transfer.model, effort: transfer.effort, prompt: transfer.chunks.join("") });
+  }
+  if (message.type === "chat_cancel" && incoming && message.id === incoming.id) {
+    incoming = null;
+    return;
+  }
+  writeMessage({ type: "error", error: "Unsupported message" });
+}
+
+// Decode complete native frames while retaining partial headers and bodies.
+function receive(chunk) {
+  pending = Buffer.concat([pending, chunk]);
+  while (true) {
+    if (expectedLength === null) {
+      if (pending.length < 4) return;
+      expectedLength = littleEndian ? pending.readUInt32LE(0) : pending.readUInt32BE(0);
+      pending = pending.subarray(4);
+      if (expectedLength > MAX_MESSAGE_BYTES) throw new Error("Native message exceeds size limit");
+    }
+    if (pending.length < expectedLength) return;
+    const message = JSON.parse(decoder.decode(pending.subarray(0, expectedLength)));
+    pending = pending.subarray(expectedLength);
+    expectedLength = null;
+    handleMessage(message);
+  }
+}
+
+process.stdin.on("data", (chunk) => {
+  try { receive(chunk); } catch (error) {
+    console.error(`Native messaging error: ${error.message}`);
+    process.exitCode = 1;
+    process.stdin.destroy();
+  }
+});
+// Closing Firefox's connection must also stop any running CLI turn.
+function stopChild() {
+  if (active) {
+    const child = active.child;
+    active = null;
+    child?.kill();
+  }
+}
+
+// Remove the helper's working directory on normal shutdown and termination.
+function cleanup() {
+  for (const request of toolRequests.values()) request.socket.destroy();
+  toolRequests.clear();
+  if (bridge.listening) bridge.close();
+  for (const directory of [workingDirectory, bridgeDirectory]) {
+    try { fs.rmSync(directory, { recursive: true, force: true }); }
+    catch (error) { console.error(`Could not remove temporary directory: ${error.message}`); }
+  }
+}
+process.stdin.on("end", () => {
+  if (expectedLength !== null || pending.length !== 0) {
+    console.error("Native messaging error: Incomplete native message");
+    process.exitCode = 1;
+  }
+  stopChild();
+  cleanup();
+});
+process.on("exit", cleanup);
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => { stopChild(); cleanup(); process.exit(0); });
+}

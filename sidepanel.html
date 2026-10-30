@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en" data-theme="claude" data-mode="light" data-density="comfortable" class="cds-root">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Claude for Firefox</title>
+    <link rel="icon" href="/icon-128.png" />
+    <link rel="stylesheet" href="/assets/i18n-B7Sva6-_.css" />
+    <link rel="stylesheet" href="/assets/SchedulingFields-B0anVktf.css" />
+    <link rel="stylesheet" href="/assets/sidepanel-B0qTF_--.css" />
+    <link rel="stylesheet" href="/sidebar.css" />
+    <script src="/vendor/markdown-it.min.js"></script>
+    <script src="/vendor/purify.min.js"></script>
+    <script src="/page-overview.js"></script>
+    <script type="module" src="/sidebar.js"></script>
+  </head>
+  <body>
+    <main class="sidebar bg-bg-100 text-text-100">
+      <header class="sidebar-header">
+        <img src="/claude_icon.svg" alt="" width="25" height="25" />
+        <span class="font-heading">Claude</span>
+        <span id="connection-indicator" class="connection-indicator" hidden><span aria-hidden="true"></span> Helper connected</span>
+        <button id="new-chat" class="new-chat" type="button" hidden>+ New chat</button>
+      </header>
+      <section id="connection-view" class="connection" aria-labelledby="connection-title">
+        <img src="/assets/login-CwIWffrK.svg" alt="" width="96" height="96" />
+        <h1 id="connection-title" class="font-heading">Connect to Claude</h1>
+        <p id="status" class="text-text-300" role="status" aria-live="polite">Connecting to the local helper…</p>
+        <p id="detail" class="connection-detail text-text-300"></p>
+        <button id="reconnect" type="button" hidden>Try again</button>
+      </section>
+      <section id="chat-view" class="chat" aria-label="Chat" hidden>
+        <div id="chat-welcome" class="chat-welcome">
+          <img src="/claude_icon.svg" alt="" width="36" height="36" />
+          <h1 class="font-heading">How can I help you?</h1>
+          <p class="text-text-300">Start a conversation with Claude.</p>
+        </div>
+        <div id="messages" class="messages" role="log" aria-label="Conversation" aria-live="polite" hidden></div>
+        <div class="composer-area">
+          <div id="generation-status" class="generation-status" role="status" aria-live="polite" hidden>
+            <span class="generation-dot" aria-hidden="true"></span>
+            <span id="generation-label">Claude is generating…</span>
+          </div>
+          <form class="composer" aria-label="Message Claude">
+            <label class="sr-only" for="message">Message Claude</label>
+            <textarea id="message" rows="3" placeholder="Message Claude…"></textarea>
+            <div class="composer-footer">
+              <div class="composer-options">
+                <label class="sr-only" for="model">Model</label>
+                <select id="model" aria-label="Model">
+                  <option value="sonnet">Sonnet</option>
+                  <option value="opus">Opus</option>
+                  <option value="haiku">Haiku</option>
+                </select>
+                <label class="sr-only" for="effort">Effort</label>
+                <select id="effort" aria-label="Effort">
+                  <option value="low">Low effort</option>
+                  <option value="medium" selected>Medium effort</option>
+                  <option value="high">High effort</option>
+                  <option value="xhigh">Extra high effort</option>
+                  <option value="max">Max effort</option>
+                </select>
+                <label class="permission-toggle">
+                  <input id="skip-approval" type="checkbox" role="switch" />
+                  <span class="permission-track" aria-hidden="true"></span>
+                  <span>Don't ask for permission</span>
+                </label>
+              </div>
+              <button id="send" type="submit" aria-label="Send message" disabled>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </button>
+            </div>
+          </form>
+          <p id="permission-note" class="composer-note" role="status" hidden></p>
+          <p class="composer-note">Ctrl+Enter sends the message.</p>
+        </div>
+      </section>
+      <dialog id="tool-details" class="tool-details" aria-labelledby="tool-details-title">
+        <div class="tool-details-header">
+          <h2 id="tool-details-title"></h2>
+          <form method="dialog"><button type="submit" aria-label="Close tool details">×</button></form>
+        </div>
+        <p class="tool-details-label">Page</p>
+        <p id="tool-details-url" class="tool-details-url"></p>
+        <p id="tool-details-operation-label" class="tool-details-label"></p>
+        <pre id="tool-details-operation"></pre>
+        <p class="tool-details-label">Outcome</p>
+        <p id="tool-details-outcome" class="tool-details-outcome"></p>
+      </dialog>
+      <section id="tool-approval" class="tool-approval" aria-labelledby="tool-title" hidden>
+        <div class="tool-dialog" role="dialog" aria-modal="true" aria-labelledby="tool-title">
+          <h2 id="tool-title">Allow page access?</h2>
+          <p id="tool-description"></p>
+          <p id="tool-url" class="tool-url"></p>
+          <pre id="tool-code" hidden></pre>
+          <div class="tool-actions">
+            <button id="tool-deny" type="button">Deny</button>
+            <button id="tool-allow" type="button">Allow once</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

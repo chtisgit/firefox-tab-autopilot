@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "Claude Automation Sidebar",
+  "version": "1.0.102",
+  "description": "Chat with Claude in Firefox and automate web pages with a local Claude Code helper.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "claude-firefox-port@local.invalid",
+      "strict_min_version": "153.0"
+    }
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "action": {
+    "default_title": "Open Claude",
+    "default_icon": "icon-128.png"
+  },
+  "sidebar_action": {
+    "default_title": "Claude",
+    "default_panel": "sidepanel.html",
+    "default_icon": "icon-128.png"
+  },
+  "commands": {
+    "toggle-side-panel": {
+      "description": "Toggle Claude sidebar",
+      "suggested_key": {
+        "default": "Ctrl+E",
+        "mac": "Command+E"
+      }
+    }
+  },
+  "icons": {
+    "128": "icon-128.png"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "tabs",
+    "scripting"
+  ],
+  "optional_permissions": [
+    "userScripts"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ]
+}
