@@ -1,12 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Claude Automation Sidebar",
+  "name": "AI Automation Sidebar powered by Claude Code",
   "version": "1.0.102",
   "description": "Chat with Claude in Firefox and automate web pages with a local Claude Code helper.",
   "browser_specific_settings": {
     "gecko": {
       "id": "claude-firefox-port@local.invalid",
-      "strict_min_version": "153.0"
+      "strict_min_version": "153.0",
+      "data_collection_permissions": {
+        "required": ["personalCommunications", "browsingActivity", "websiteContent"]
+      }
     }
   },
   "background": {
@@ -37,6 +40,8 @@
   },
   "permissions": [
     "nativeMessaging",
+    "storage",
+    "sessions",
     "tabs",
     "scripting"
   ],

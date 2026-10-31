@@ -22,8 +22,11 @@ let active = null;
 let sessionId = null;
 let incoming = null;
 let rejectedId = null;
-// Keep a private working directory for the current conversation.
-let workingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-"));
+let workingDirectory = null;
+let conversationId = null;
+let lockPath = null;
+const lockToken = randomBytes(24).toString("hex");
+const conversationRoot = path.join(os.homedir(), ".local", "share", "claude-firefox-sidebar", "conversations");
 // Keep bridge files separate so Claude's working directory starts empty.
 const bridgeDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-bridge-"));
 const socketPath = path.join(bridgeDirectory, "mcp.sock");
@@ -82,6 +85,59 @@ function claudeCommand() {
   try { fs.accessSync(installed, fs.constants.X_OK); return installed; } catch { return "claude"; }
 }
 
+// Open a private per-window workspace and keep concurrent helpers from sharing it.
+function openConversation(id, create) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error("Invalid conversation ID.");
+  fs.mkdirSync(conversationRoot, { recursive: true, mode: 0o700 });
+  const directory = path.join(conversationRoot, id);
+  let created = false;
+  if (create) {
+    try { fs.mkdirSync(directory, { mode: 0o700 }); created = true; }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+  }
+  if (!fs.lstatSync(directory).isDirectory()) throw new Error("Conversation directory is unavailable.");
+  const lock = path.join(directory, "lock.json");
+  try {
+    const fd = fs.openSync(lock, "wx", 0o600);
+    try { fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, token: lockToken })); } finally { fs.closeSync(fd); }
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    let old;
+    try { old = JSON.parse(fs.readFileSync(lock, "utf8")); } catch { throw new Error("Conversation is locked by another helper."); }
+    if (!Number.isSafeInteger(old.pid) || old.pid < 1) throw new Error("Conversation has an invalid lock.");
+    try { process.kill(old.pid, 0); throw new Error("Conversation is already open in another sidebar."); }
+    catch (check) { if (check.code !== "ESRCH") throw check; }
+    fs.unlinkSync(lock);
+    const fd = fs.openSync(lock, "wx", 0o600);
+    try { fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, token: lockToken })); } finally { fs.closeSync(fd); }
+  }
+  try {
+    const work = path.join(directory, "work");
+    if (create && !fs.existsSync(work)) fs.mkdirSync(work, { mode: 0o700 });
+    if (!fs.lstatSync(work).isDirectory()) throw new Error("Conversation workspace is unavailable.");
+    const statePath = path.join(directory, "session.json");
+    let savedSession = null;
+    if (fs.existsSync(statePath)) {
+      const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+      if (typeof state.sessionId !== "string" || !/^[0-9a-f-]{36}$/i.test(state.sessionId)) throw new Error("Invalid saved Claude session.");
+      savedSession = state.sessionId;
+    }
+    return { id, directory, work, lock, sessionId: savedSession };
+  } catch (error) {
+    fs.unlinkSync(lock);
+    if (created) fs.rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+// Release only a lock created by this helper.
+function releaseConversationLock() {
+  if (!lockPath) return;
+  try { if (JSON.parse(fs.readFileSync(lockPath, "utf8")).token === lockToken) fs.unlinkSync(lockPath); }
+  catch (error) { if (error.code !== "ENOENT") console.error(`Could not release conversation lock: ${error.message}`); }
+  lockPath = null;
+}
+
 // Launch one tool-free CLI turn and forward its streamed text and final result.
 async function startChat(message) {
   const { id, prompt, model, effort } = message;
@@ -93,6 +149,10 @@ async function startChat(message) {
   }
   if (active) {
     writeMessage({ type: "chat_error", id, error: "A message is already being processed." });
+    return;
+  }
+  if (!workingDirectory) {
+    writeMessage({ type: "chat_error", id, error: "No conversation is open." });
     return;
   }
   // Reserve the turn while waiting for the local bridge to listen.
@@ -161,7 +221,20 @@ async function startChat(message) {
     if (!turn.streamed && typeof result.result === "string") {
       for (let i = 0; i < result.result.length; i += 16384) writeMessage({ type: "chat_delta", id, text: result.result.slice(i, i + 16384) });
     }
-    if (typeof result.session_id === "string" && /^[0-9a-f-]{36}$/i.test(result.session_id)) sessionId = result.session_id;
+    if (typeof result.session_id !== "string" || !/^[0-9a-f-]{36}$/i.test(result.session_id)) {
+      writeMessage({ type: "chat_error", id, error: "Claude did not return a valid session ID; the conversation cannot be resumed." });
+      return;
+    }
+    try {
+      const statePath = path.join(conversationRoot, conversationId, "session.json");
+      const temporary = `${statePath}.${process.pid}.tmp`;
+      fs.writeFileSync(temporary, JSON.stringify({ sessionId: result.session_id }), { mode: 0o600 });
+      fs.renameSync(temporary, statePath);
+      sessionId = result.session_id;
+    } catch (error) {
+      writeMessage({ type: "chat_error", id, error: `Could not save Claude session: ${error.message}` });
+      return;
+    }
     writeMessage({ type: "chat_done", id });
   });
 }
@@ -174,26 +247,41 @@ function handleMessage(message) {
   if (message.type === "ping" && typeof message.id === "string") {
     return writeMessage({ type: "pong", id: message.id });
   }
+  if (message.type === "open_chat") {
+    try {
+      if (conversationId || active || incoming || typeof message.conversationId !== "string" || typeof message.create !== "boolean") throw new Error("Invalid open chat request.");
+      const opened = openConversation(message.conversationId, message.create);
+      conversationId = opened.id; workingDirectory = opened.work; sessionId = opened.sessionId; lockPath = opened.lock;
+      return writeMessage({ type: "open_chat_done", id: message.id, resumed: !!sessionId });
+    } catch (error) { return writeMessage({ type: "open_chat_error", id: message.id, error: error.message }); }
+  }
+  if (message.type === "discard_chat") {
+    try {
+      const previous = message.conversationId;
+      if (typeof previous !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(previous) || previous === conversationId) throw new Error("Invalid conversation ID.");
+      const directory = path.join(conversationRoot, previous);
+      if (fs.existsSync(directory)) {
+        if (!fs.lstatSync(directory).isDirectory() || fs.existsSync(path.join(directory, "lock.json"))) throw new Error("Previous conversation is in use.");
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    } catch (error) { console.error(`Could not remove previous conversation: ${error.message}`); }
+    return;
+  }
   if (message.type === "new_chat") {
     const id = typeof message.id === "string" && message.id.length <= 100 ? message.id : "";
     if (!id || active || incoming) {
       return writeMessage({ type: "new_chat_error", id, error: active || incoming ? "A message is already being processed." : "Invalid new chat request." });
     }
-    // Replace the working directory and forget the session before acknowledging the reset.
-    let nextDirectory;
     try {
-      nextDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-"));
-      fs.rmSync(workingDirectory, { recursive: true, force: true });
+      const opened = openConversation(message.conversationId, true);
+      const previousId = conversationId;
+      releaseConversationLock();
+      conversationId = opened.id; workingDirectory = opened.work; sessionId = opened.sessionId; lockPath = opened.lock;
+      rejectedId = null;
+      return writeMessage({ type: "new_chat_done", id, previousId });
     } catch (error) {
-      if (nextDirectory) {
-        try { fs.rmSync(nextDirectory, { recursive: true, force: true }); } catch (_) {}
-      }
       return writeMessage({ type: "new_chat_error", id, error: `Could not start a new chat: ${error.message}` });
     }
-    workingDirectory = nextDirectory;
-    sessionId = null;
-    rejectedId = null;
-    return writeMessage({ type: "new_chat_done", id });
   }
   if (message.type === "tool_response") {
     const request = toolRequests.get(message.requestId);
@@ -285,12 +373,13 @@ function stopChild() {
   }
 }
 
-// Remove the helper's working directory on normal shutdown and termination.
+// Release the workspace lock but retain the conversation for reopening.
 function cleanup() {
   for (const request of toolRequests.values()) request.socket.destroy();
   toolRequests.clear();
   if (bridge.listening) bridge.close();
-  for (const directory of [workingDirectory, bridgeDirectory]) {
+  releaseConversationLock();
+  for (const directory of [bridgeDirectory]) {
     try { fs.rmSync(directory, { recursive: true, force: true }); }
     catch (error) { console.error(`Could not remove temporary directory: ${error.message}`); }
   }

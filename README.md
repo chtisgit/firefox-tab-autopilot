@@ -1,8 +1,8 @@
-# Claude Automation Sidebar
+# AI Automation Sidebar powered by Claude Code
 
 ### Bring Claude into the browser. Give it a view of the page. Stay in control.
 
-Claude Automation Sidebar brings a Claude Code conversation alongside the page you're browsing. Ask questions, explore a page, and let Claude run JavaScript when a task calls for it—all from a Firefox sidebar connected to your local Claude CLI.
+AI Automation Sidebar brings a Claude Code conversation alongside the page you're browsing. Ask questions, explore a page, and let Claude run JavaScript when a task calls for it—all from a Firefox sidebar connected to your local Claude CLI.
 
 The extension uses your existing Claude Code sign-in through a small Node.js helper. Its browser tools ask for your approval by default, and each tool call leaves a record in the chat.
 
@@ -14,7 +14,8 @@ The extension uses your existing Claude Code sign-in through a small Node.js hel
 - **Get the lay of the land.** Claude can request a page overview with important regions, headings, links, text previews, and CSS selectors.
 - **Work with the page.** Claude can run JavaScript in the selected page and receive its return value and console output. Scripts can read and modify the page.
 - **Choose when to grant access.** Approve each browser operation or enable **Don't ask for permission** to skip confirmation prompts. Tool calls appear in the chat with details you can open.
-- **Start fresh.** **New chat** clears the conversation, unlocks model and effort selection, and gives the helper a fresh session and temporary working directory.
+- **Pick up where you left off.** Each Firefox window has its own saved conversation, model, and effort. Reopening its sidebar restores the transcript and resumes the Claude Code session.
+- **Start fresh.** **New chat** clears that window's conversation, unlocks model and effort selection, and gives the helper a fresh session and working directory.
 
 ## Get started
 
@@ -34,7 +35,7 @@ node native-host/install.js
 python3 build-firefox-zip.py
 ```
 
-This registers the local helper with Firefox and creates `claude-firefox-test.zip`. Keep the checkout in place: Firefox's registration points to a launcher inside it.
+This copies the helper into `~/.config/claude-firefox-sidebar`, registers it with Firefox, and creates `claude-firefox-test.zip`. The installed helper does not depend on the checkout.
 
 ### 2. Load it in Firefox
 
@@ -49,7 +50,11 @@ Temporary add-ons need to be loaded again after Firefox exits. If the sidebar wa
 
 Select a model and effort, type your message, and send it. Those settings remain fixed after the first message to keep the conversation consistent. Use **New chat** when you want to change them or start over.
 
-Browser tools use the HTTP or HTTPS tab that was active when you sent the message. Before executing, they check that its URL has not changed. Firefox-restricted pages and site restrictions can prevent access.
+Browser tools use the tab that was active when you sent the message, targeting its current HTTP or HTTPS page for each request. They check that its URL has not changed between the request and execution. Firefox-restricted pages and site restrictions can prevent access.
+
+The first message in a conversation includes the active tab's ID, title, and URL for Claude. The same information is included again when you send a message from a different tab.
+
+See the [privacy notice](privacy.html) for what the extension sends and stores, and for how to remove local data.
 
 ## Behind the sidebar
 
@@ -63,18 +68,20 @@ Firefox sidebar  ── native messaging ──>  Node.js helper  ── stdin �
 
 The helper streams Claude's replies to Firefox and resumes the CLI session for subsequent messages. Claude Code's built-in tools are disabled; the private MCP bridge exposes the page overview and script tools. Prompts are sent over standard input, with a 16 MiB UTF-8 limit; Claude's own context limits may be lower.
 
-Each conversation uses a temporary working directory. The helper removes it when you start a new chat or when it shuts down normally. The Claude CLI may retain its own session history.
+Firefox stores the visible transcript and tool-call details locally, associated with the window. Firefox's window session restoration can restore this association when a closed window is restored; a newly created window starts its own conversation. Claude Code maintains its own session history, so the helper sends only new prompts when resuming. Each conversation has a private working directory under `~/.local/share/claude-firefox-sidebar/conversations/` that survives helper shutdown and is removed when a new chat replaces it. If the sidebar closes during a response, the interrupted turn is marked in the restored chat. Firefox storage and Claude's session history can contain page data and are not encrypted by this extension.
 
 ### The generated launcher
 
-`native-host/launch-helper.sh` is created by `node native-host/install.js`. It is intentionally left out of the repository because it contains absolute paths specific to your machine and checkout. The installer makes it executable and registers it with Firefox. Its contents look like this, with the actual paths substituted:
+`~/.config/claude-firefox-sidebar/launch-helper.sh` is generated by `node native-host/install.js` alongside installed copies of the helper, MCP bridge, and uninstaller. It contains machine-specific absolute paths. The installer makes it executable and registers it with Firefox. Its contents look like this, with the actual paths substituted:
 
 ```sh
 #!/bin/sh
-exec '/absolute/path/to/node' '/absolute/path/to/firefox-claude-extension/native-host/claude-firefox-helper.js' "$@"
+exec '/absolute/path/to/node' '/home/example/.config/claude-firefox-sidebar/claude-firefox-helper.js' "$@"
 ```
 
-The absolute Node.js path lets Firefox start the helper even when Node was installed with NVM and is not on Firefox's `PATH`. Re-run the installer if the Node.js path changes. If you move the checkout, remove the old native-messaging manifest first, then run the installer from the new location.
+The absolute Node.js path lets Firefox start the helper even when Node was installed with NVM and is not on Firefox's `PATH`. Re-run the installer if the Node.js path changes or to install an updated helper. Existing registrations from the same checkout's earlier installer are migrated.
+
+To remove the native host registration and installed helper files, run `node ~/.config/claude-firefox-sidebar/uninstall.js`. It leaves Claude Code and the Firefox add-on installed.
 
 For registration details, troubleshooting, and uninstall instructions, see the [native helper README](native-host/README.md).
 

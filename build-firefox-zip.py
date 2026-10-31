@@ -8,12 +8,13 @@ from pathlib import Path
 def main():
     """Package the sidebar, its styles and referenced local font assets."""
     paths = [Path(name) for name in (
-        "manifest.json", "background.js", "sidepanel.html", "sidebar.js", "sidebar.css", "page-overview.js",
-        "icon-128.png", "claude_icon.svg", "assets/login-CwIWffrK.svg",
+        "manifest.json", "background.js", "sidepanel.html", "sidebar.js", "sidebar.css", "page-overview.js", "privacy.html", "privacy.css",
+        "icon-128.png", "claude.svg", "assets/login.svg",
+        "assets/SourceSerif4.LICENSE",
         "vendor/markdown-it.min.js", "vendor/markdown-it.LICENSE",
         "vendor/purify.min.js", "vendor/dompurify.LICENSE",
-        "assets/i18n-B7Sva6-_.css", "assets/SchedulingFields-B0anVktf.css",
-        "assets/sidepanel-B0qTF_--.css",
+        "assets/i18n.css", "assets/SchedulingFields.css",
+        "assets/sidepanel.css",
     )]
     for css in [path for path in paths if path.suffix == ".css"]:
         for reference in re.findall(r"url\(['\"]?([^)'\"]+)", css.read_text()):

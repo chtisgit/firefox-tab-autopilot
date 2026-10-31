@@ -1,0 +1,5 @@
+body { max-width: 720px; margin: 40px auto; padding: 0 20px; color: #292720; background: #faf9f5; font: 16px/1.6 system-ui, sans-serif; }
+h1, h2 { line-height: 1.25; }
+h2 { margin-top: 1.8em; font-size: 1.2em; }
+a { color: #a34e33; }
+code { overflow-wrap: anywhere; }

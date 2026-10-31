@@ -12,6 +12,7 @@ const model = document.querySelector("#model");
 const effort = document.querySelector("#effort");
 const skipApproval = document.querySelector("#skip-approval");
 const permissionNote = document.querySelector("#permission-note");
+const storageNote = document.querySelector("#storage-note");
 const welcome = document.querySelector("#chat-welcome");
 const messages = document.querySelector("#messages");
 const generationStatus = document.querySelector("#generation-status");
@@ -35,10 +36,48 @@ let connection;
 let handshakeTimer;
 let turn = null;
 let conversationStarted = false;
+let hasClaudeSession = false;
+let lastSuccessfulTabId;
 let resetRequestId = null;
 let scrollScheduled = false;
+let conversationKey;
+let conversationId;
+let workspaceReady = false;
+let history = [];
+let saveQueue = Promise.resolve();
+let saveTimer;
+let storageFailed = false;
+let pendingConversationId = null;
 const MAX_PROMPT_BYTES = 16 * 1024 * 1024;
 const CHUNK_UNITS = 32 * 1024;
+
+// Serialize snapshots so an older asynchronous write cannot overwrite a newer one.
+function saveConversation() {
+  clearTimeout(saveTimer);
+  const state = JSON.parse(JSON.stringify({ version: 1, conversationId, workspaceReady, conversationStarted, hasClaudeSession, model: model.value, effort: effort.value, history, interrupted: !!turn }));
+  saveQueue = saveQueue.then(() => browser.storage.local.set({ [conversationKey]: state }));
+  return saveQueue.catch((error) => {
+    storageFailed = true;
+    storageNote.textContent = `Could not save this conversation: ${error.message || error}`;
+    storageNote.hidden = false;
+    updateComposer();
+    throw error;
+  });
+}
+
+// Coalesce streamed updates while saving completed turns immediately.
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { void saveConversation().catch(() => {}); }, 300);
+}
+
+// Update a transcript entry without interpreting the text as HTML.
+function setMessageText(element, text, isError = false) {
+  if (element.record) { element.record.text = text; if (isError) element.record.error = true; }
+  element.textContent = text;
+  if (isError) element.classList.add("error");
+  scheduleSave();
+}
 // Render Markdown without raw HTML or remote images; sanitize the generated HTML too.
 const markdown = window.markdownit({ html: false });
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
@@ -68,29 +107,34 @@ function updateComposer() {
   generationStatus.hidden = !turn;
   if (turn) generationLabel.textContent = currentTool ? "Waiting for page approval…" : "Claude is generating…";
   const busy = !!turn || !!resetRequestId;
-  send.disabled = busy || !message.value.trim();
+  send.disabled = busy || storageFailed || !message.value.trim();
   model.disabled = effort.disabled = conversationStarted || busy;
-  newChat.disabled = busy || chatView.hidden;
+  newChat.disabled = busy || storageFailed || chatView.hidden;
   message.disabled = !!resetRequestId;
   if (wasGenerating !== !!turn) scrollToLatest();
 }
 
 // Add plain text to the conversation without interpreting model output as HTML.
-function addMessage(kind, text) {
+function addMessage(kind, text, saved = null) {
   welcome.hidden = true;
   messages.hidden = false;
   const element = document.createElement("div");
   element.className = `chat-message ${kind}`;
   element.textContent = text;
+  element.record = saved || { kind, text };
+  if (!saved) { history.push(element.record); scheduleSave(); }
+  if (element.record.error) element.classList.add("error");
+  if (saved && kind === "assistant" && !saved.error) renderAssistant(element, text);
   messages.append(element);
   scrollToLatest();
   return element;
 }
 
 // Add a clickable record of a page operation and its outcome to the chat.
-function addToolEntry(request, ok, result, pageUrl) {
+function addToolEntry(request, ok, result, pageUrl, saved = null) {
   const isScript = request.name === "execute_script";
   const button = document.createElement("button");
+  if (!saved) { history.push({ kind: "tool", request: { name: request.name, arguments: request.arguments }, ok, result, pageUrl }); scheduleSave(); }
   button.type = "button";
   button.className = "tool-entry";
   const label = isScript ? "ran a script" : "viewed the page overview";
@@ -115,6 +159,7 @@ function addToolEntry(request, ok, result, pageUrl) {
 function connect() {
   clearTimeout(handshakeTimer);
   connection?.disconnect();
+  lastSuccessfulTabId = undefined;
   connectionView.hidden = false;
   chatView.hidden = true;
   connectionIndicator.hidden = true;
@@ -133,9 +178,10 @@ function connect() {
       currentTool = null;
       toolQueue = [];
       const output = turn.output || addMessage("error", "The connection closed before Claude finished.");
-      if (!turn.received) output.textContent = "The connection closed before Claude finished.";
-      output.classList.add("error");
+      if (!turn.received) setMessageText(output, "The connection closed before Claude finished.", true);
+      else { output.classList.add("error"); if (output.record) output.record.error = true; }
       turn = null;
+      void saveConversation().catch(() => {});
     }
     resetRequestId = null;
     connectionView.hidden = false;
@@ -150,26 +196,47 @@ function connect() {
   port.onMessage.addListener((event) => {
     if (connection !== port) return;
     if (event?.type === "pong" && event.id === "sidebar-handshake") {
-      clearTimeout(handshakeTimer);
-      connectionView.hidden = true;
-      chatView.hidden = false;
-      connectionIndicator.hidden = false;
-      newChat.hidden = false;
-      updateComposer();
+      port.postMessage({ type: "open_chat", id: "sidebar-open", conversationId, create: !workspaceReady });
+    } else if (event?.type === "open_chat_done" && event.id === "sidebar-open") {
+      if (hasClaudeSession && !event.resumed) return fail("The saved Claude session is missing. The conversation cannot be resumed.");
+      hasClaudeSession = !!event.resumed;
+      workspaceReady = true;
+      void saveConversation().then(() => {
+        if (connection !== port) return;
+        clearTimeout(handshakeTimer);
+        connectionView.hidden = true;
+        chatView.hidden = false;
+        connectionIndicator.hidden = false;
+        newChat.hidden = false;
+        updateComposer();
+      }).catch((error) => fail(`Could not save conversation: ${error.message}`));
+    } else if (event?.type === "open_chat_error" && event.id === "sidebar-open") {
+      fail(event.error || "Could not reopen the conversation.");
     } else if (event?.type === "disconnected") {
       fail(event.error);
     } else if (resetRequestId && event?.id === resetRequestId && event.type === "new_chat_done") {
-      resetRequestId = null;
+      conversationId = pendingConversationId;
+      workspaceReady = true;
       conversationStarted = false;
+      hasClaudeSession = false;
+      lastSuccessfulTabId = undefined;
+      history = [];
       messages.replaceChildren();
       messages.hidden = true;
       welcome.hidden = false;
       message.value = "";
       if (toolDetails.open) toolDetails.close();
-      updateComposer();
-      message.focus();
+      void saveConversation().then(() => {
+        if (connection !== port) return;
+        if (event.previousId) port.postMessage({ type: "discard_chat", conversationId: event.previousId });
+        pendingConversationId = null;
+        resetRequestId = null;
+        updateComposer();
+        message.focus();
+      }).catch((error) => fail(`Could not save the new conversation: ${error.message}`));
     } else if (resetRequestId && event?.id === resetRequestId && event.type === "new_chat_error") {
       resetRequestId = null;
+      pendingConversationId = null;
       addMessage("error", event.error || "Could not start a new chat.");
       updateComposer();
     } else if (turn && event?.id === turn.id) {
@@ -184,7 +251,9 @@ function connect() {
         }
         turn.received = true;
         turn.markdown += event.text;
+        turn.output.record.text = turn.markdown;
         renderAssistant(turn.output, turn.markdown);
+        scheduleSave();
         scrollToLatest();
       } else if (event.type === "chat_error") {
         approval.hidden = true;
@@ -193,21 +262,24 @@ function connect() {
         if (turn.received) addMessage("error", event.error || "Claude Code failed.");
         else {
           const output = turn.output || addMessage("error", "");
-          output.textContent = event.error || "Claude Code failed.";
-          output.classList.add("error");
+          setMessageText(output, event.error || "Claude Code failed.", true);
         }
         turn = null;
         updateComposer();
+        void saveConversation().catch(() => {});
       } else if (event.type === "chat_done") {
         approval.hidden = true;
         currentTool = null;
         toolQueue = [];
         if (!turn.received) {
           const output = turn.output || addMessage("assistant", "");
-          output.textContent = "Claude returned an empty response.";
+          setMessageText(output, "Claude returned an empty response.");
         }
+        lastSuccessfulTabId = turn.selectedTabId;
+        hasClaudeSession = true;
         turn = null;
         updateComposer();
+        void saveConversation().catch(() => {});
       }
     }
   });
@@ -221,6 +293,7 @@ function answerTool(request, ok, text) {
   if (turn?.id === request.id) {
     if (!turn.received && turn.output?.textContent === "Thinking…") {
       turn.output.remove();
+      history = history.filter((entry) => entry !== turn.output.record);
       turn.output = null;
     }
     const value = String(text);
@@ -241,7 +314,9 @@ async function showNextTool() {
     if (!turn.tab) throw new Error("No HTTP or HTTPS page was active when the message was sent.");
     const tab = await browser.tabs.get(turn.tab.id);
     if (currentTool !== request || turn?.id !== request.id) return;
-    if (tab.url !== turn.tab.url) throw new Error("The selected tab navigated since the message was sent.");
+    if (!/^https?:\/\//i.test(tab.url || "")) throw new Error("The selected tab is not an HTTP or HTTPS page.");
+    // Bind each request to the tab's current page, including after script navigation.
+    turn.tab = { id: tab.id, url: tab.url };
     const args = request.arguments;
     if (!args || typeof args !== "object" || Array.isArray(args) ||
         (request.name === "page_overview" && (Object.keys(args).some((key) => key !== "selector") || (args.selector !== undefined && (typeof args.selector !== "string" || args.selector.length > 2048)))) ||
@@ -380,6 +455,13 @@ function sendPrompt(port, id, prompt, selectedModel, selectedEffort, bytes) {
   port.postMessage({ type: "chat_end", id, chunks: index });
 }
 
+// Bound tab metadata while marking values that were shortened.
+function shortenTabField(value, limit) {
+  if (typeof value !== "string") return null;
+  const characters = Array.from(value);
+  return characters.length > limit ? characters.slice(0, limit - 3).join("") + "..." : value;
+}
+
 // Send the draft and selected settings to the helper as a single CLI turn.
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -404,27 +486,41 @@ composer.addEventListener("submit", async (event) => {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (turn !== thisTurn) return;
     if (tab?.id != null && /^https?:\/\//i.test(tab.url || "")) thisTurn.tab = { id: tab.id, url: tab.url };
-    sendPrompt(connection, id, prompt, selectedModel, selectedEffort, bytes);
+    thisTurn.selectedTabId = tab?.id ?? null;
+    // Include page metadata on the first successful turn and after a tab switch.
+    let outgoingPrompt = prompt;
+    if (thisTurn.selectedTabId !== lastSuccessfulTabId) {
+      const metadata = { tabId: thisTurn.selectedTabId, title: shortenTabField(tab?.title, 50), url: shortenTabField(tab?.url, 150) };
+      outgoingPrompt += `\n\n[Active tab: ${JSON.stringify(metadata)}]`;
+    }
+    const outgoingBytes = new TextEncoder().encode(outgoingPrompt).byteLength;
+    if (outgoingBytes > MAX_PROMPT_BYTES) throw new Error("Message and tab information exceed the 16 MiB limit.");
     conversationStarted = true;
+    // Save the transcript and settings before the helper starts the turn.
+    await saveConversation();
+    if (turn !== thisTurn) return;
+    sendPrompt(connection, id, outgoingPrompt, selectedModel, selectedEffort, outgoingBytes);
     updateComposer();
   } catch (error) {
     try { connection.postMessage({ type: "chat_cancel", id }); } catch (_) {}
     message.value = prompt;
-    output.textContent = `Could not send message: ${error.message}`;
-    output.classList.add("error");
+    setMessageText(output, `Could not send message: ${error.message}`, true);
     turn = null;
     updateComposer();
+    void saveConversation().catch(() => {});
   }
 });
 // Reset the helper first so the visible chat only clears after it succeeds.
 newChat.addEventListener("click", () => {
   if (turn || resetRequestId || !connection || chatView.hidden) return;
   resetRequestId = crypto.randomUUID();
+  pendingConversationId = crypto.randomUUID();
   updateComposer();
   try {
-    connection.postMessage({ type: "new_chat", id: resetRequestId });
+    connection.postMessage({ type: "new_chat", id: resetRequestId, conversationId: pendingConversationId });
   } catch (error) {
     resetRequestId = null;
+    pendingConversationId = null;
     addMessage("error", `Could not start a new chat: ${error.message}`);
     updateComposer();
   }
@@ -438,4 +534,41 @@ message.addEventListener("keydown", (event) => {
 });
 message.addEventListener("input", updateComposer);
 reconnect.addEventListener("click", connect);
-connect();
+
+// Restore the conversation assigned to this Firefox window, or create a new one.
+async function initializeConversation() {
+  try {
+    const currentWindow = await browser.windows.getCurrent();
+    let windowKey = await browser.sessions.getWindowValue(currentWindow.id, "claude-conversation-key");
+    if (typeof windowKey !== "string" || !/^[0-9a-f-]{36}$/i.test(windowKey)) {
+      windowKey = crypto.randomUUID();
+      await browser.sessions.setWindowValue(currentWindow.id, "claude-conversation-key", windowKey);
+    }
+    conversationKey = `conversation:${windowKey}`;
+    const stored = (await browser.storage.local.get(conversationKey))[conversationKey];
+    if (stored) {
+      if (stored.version !== 1 || typeof stored.conversationId !== "string" || !/^[0-9a-f-]{36}$/i.test(stored.conversationId) || !Array.isArray(stored.history)) throw new Error("Saved conversation is invalid.");
+      conversationId = stored.conversationId;
+      workspaceReady = !!stored.workspaceReady;
+      conversationStarted = !!stored.conversationStarted;
+      hasClaudeSession = !!stored.hasClaudeSession;
+      if (["sonnet", "opus", "haiku"].includes(stored.model)) model.value = stored.model;
+      if (["low", "medium", "high", "xhigh", "max"].includes(stored.effort)) effort.value = stored.effort;
+      history = stored.history;
+      for (const entry of history) {
+        if (["user", "assistant", "error"].includes(entry.kind) && typeof entry.text === "string") addMessage(entry.kind, entry.text, entry);
+        else if (entry.kind === "tool" && entry.request && typeof entry.result === "string") addToolEntry(entry.request, !!entry.ok, entry.result, entry.pageUrl, entry);
+      }
+      if (stored.interrupted) addMessage("error", "The previous response was interrupted when the sidebar closed.");
+    } else {
+      conversationId = crypto.randomUUID();
+    }
+    await saveConversation();
+    connect();
+  } catch (error) {
+    status.textContent = "Could not restore the conversation.";
+    detail.textContent = error.message || String(error);
+    reconnect.hidden = true;
+  }
+}
+void initializeConversation();

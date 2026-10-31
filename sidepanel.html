@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Claude for Firefox</title>
     <link rel="icon" href="/icon-128.png" />
-    <link rel="stylesheet" href="/assets/i18n-B7Sva6-_.css" />
-    <link rel="stylesheet" href="/assets/SchedulingFields-B0anVktf.css" />
-    <link rel="stylesheet" href="/assets/sidepanel-B0qTF_--.css" />
+    <link rel="stylesheet" href="/assets/i18n.css" />
+    <link rel="stylesheet" href="/assets/SchedulingFields.css" />
+    <link rel="stylesheet" href="/assets/sidepanel.css" />
     <link rel="stylesheet" href="/sidebar.css" />
     <script src="/vendor/markdown-it.min.js"></script>
     <script src="/vendor/purify.min.js"></script>
@@ -17,13 +17,12 @@
   <body>
     <main class="sidebar bg-bg-100 text-text-100">
       <header class="sidebar-header">
-        <img src="/claude_icon.svg" alt="" width="25" height="25" />
-        <span class="font-heading">Claude</span>
+        <img class="sidebar-logo" src="/claude.svg" alt="Claude" width="150" height="45" />
         <span id="connection-indicator" class="connection-indicator" hidden><span aria-hidden="true"></span> Helper connected</span>
         <button id="new-chat" class="new-chat" type="button" hidden>+ New chat</button>
       </header>
       <section id="connection-view" class="connection" aria-labelledby="connection-title">
-        <img src="/assets/login-CwIWffrK.svg" alt="" width="96" height="96" />
+        <img src="/assets/login.svg" alt="" width="96" height="96" />
         <h1 id="connection-title" class="font-heading">Connect to Claude</h1>
         <p id="status" class="text-text-300" role="status" aria-live="polite">Connecting to the local helper…</p>
         <p id="detail" class="connection-detail text-text-300"></p>
@@ -31,7 +30,7 @@
       </section>
       <section id="chat-view" class="chat" aria-label="Chat" hidden>
         <div id="chat-welcome" class="chat-welcome">
-          <img src="/claude_icon.svg" alt="" width="36" height="36" />
+          <img src="/claude.svg" alt="Claude" width="180" height="54" />
           <h1 class="font-heading">How can I help you?</h1>
           <p class="text-text-300">Start a conversation with Claude.</p>
         </div>
@@ -72,7 +71,8 @@
             </div>
           </form>
           <p id="permission-note" class="composer-note" role="status" hidden></p>
-          <p class="composer-note">Ctrl+Enter sends the message.</p>
+          <p id="storage-note" class="composer-note" role="alert" hidden></p>
+          <p class="composer-note">Ctrl+Enter sends the message.<span class="composer-note-separator" aria-hidden="true">·</span><a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a></p>
         </div>
       </section>
       <dialog id="tool-details" class="tool-details" aria-labelledby="tool-details-title">
@@ -80,14 +80,16 @@
           <h2 id="tool-details-title"></h2>
           <form method="dialog"><button type="submit" aria-label="Close tool details">×</button></form>
         </div>
-        <p class="tool-details-label">Page</p>
-        <p id="tool-details-url" class="tool-details-url"></p>
-        <p id="tool-details-operation-label" class="tool-details-label"></p>
-        <pre id="tool-details-operation"></pre>
-        <p class="tool-details-label">Outcome</p>
-        <p id="tool-details-outcome" class="tool-details-outcome"></p>
-        <p class="tool-details-label">Output sent to Claude</p>
-        <pre id="tool-details-output"></pre>
+        <div class="tool-details-content">
+          <p class="tool-details-label">Page</p>
+          <p id="tool-details-url" class="tool-details-url"></p>
+          <p id="tool-details-operation-label" class="tool-details-label"></p>
+          <pre id="tool-details-operation"></pre>
+          <p class="tool-details-label">Outcome</p>
+          <p id="tool-details-outcome" class="tool-details-outcome"></p>
+          <p class="tool-details-label">Output sent to Claude</p>
+          <pre id="tool-details-output"></pre>
+        </div>
       </dialog>
       <section id="tool-approval" class="tool-approval" aria-labelledby="tool-title" hidden>
         <div class="tool-dialog" role="dialog" aria-modal="true" aria-labelledby="tool-title">

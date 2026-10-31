@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 
 // Quote an absolute executable path as one literal POSIX shell argument.
 function shellQuote(value) {
@@ -15,8 +16,12 @@ function install() {
   if (process.platform !== "linux") throw new Error("This installer currently supports Linux only.");
   const hostDir = path.join(os.homedir(), ".mozilla", "native-messaging-hosts");
   const manifestPath = path.join(hostDir, "claude_firefox_helper.json");
-  const launcherPath = path.join(__dirname, "launch-helper.sh");
-  const helperPath = path.join(__dirname, "claude-firefox-helper.js");
+  const installDir = path.join(os.homedir(), ".config", "claude-firefox-sidebar");
+  const launcherPath = path.join(installDir, "launch-helper.sh");
+  const helperPath = path.join(installDir, "claude-firefox-helper.js");
+  const markerPath = path.join(installDir, "install-manifest.json");
+  const files = ["claude-firefox-helper.js", "browser-mcp.js", "uninstall.js", "launch-helper.sh"];
+  const legacyLauncher = path.join(__dirname, "launch-helper.sh");
   const oldHelperPath = path.join(__dirname, "claude_firefox_helper.py");
   const manifest = {
     name: "claude_firefox_helper",
@@ -25,19 +30,51 @@ function install() {
     type: "stdio",
     allowed_extensions: ["claude-firefox-port@local.invalid"],
   };
-  if (fs.existsSync(manifestPath)) {
+  let registrationStat;
+  try { registrationStat = fs.lstatSync(manifestPath); } catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (registrationStat) {
+    if (!registrationStat.isFile()) throw new Error(`Registration is not a regular file: ${manifestPath}`);
     const current = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    const knownPath = current.path === launcherPath || current.path === oldHelperPath;
+    const knownPath = current.path === launcherPath || current.path === legacyLauncher || current.path === oldHelperPath;
     if (current.name !== manifest.name || current.type !== manifest.type || !knownPath ||
         JSON.stringify(current.allowed_extensions) !== JSON.stringify(manifest.allowed_extensions)) {
       throw new Error(`A different helper is already registered at ${manifestPath}; leave it intact and resolve the conflict manually.`);
     }
   }
+  // Do not overwrite files in an unrelated or locally modified installation.
+  const hash = (data) => createHash("sha256").update(data).digest("hex");
+  const statIfPresent = (name) => { try { return fs.lstatSync(name); } catch (error) { if (error.code === "ENOENT") return null; throw error; } };
+  const installStat = statIfPresent(installDir);
+  if (installStat) {
+    if (!installStat.isDirectory()) throw new Error(`Installation path is not a directory: ${installDir}`);
+    const markerStat = statIfPresent(markerPath);
+    if (markerStat) {
+      if (!markerStat.isFile()) throw new Error(`Invalid installation manifest: ${markerPath}`);
+      const previous = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+      if (previous.version !== 1 || !previous.files || files.some((name) => !/^[a-f0-9]{64}$/.test(previous.files[name] || ""))) throw new Error(`Invalid installation manifest: ${markerPath}`);
+      for (const name of files) {
+        const target = path.join(installDir, name);
+        const stat = statIfPresent(target);
+        if (stat && (!stat.isFile() || hash(fs.readFileSync(target)) !== previous.files[name])) throw new Error(`Installed file has been modified: ${target}`);
+      }
+    } else if (fs.readdirSync(installDir).length) {
+      throw new Error(`Installation directory is not empty: ${installDir}`);
+    }
+  }
+  const contents = {};
+  for (const name of files.slice(0, -1)) contents[name] = fs.readFileSync(path.join(__dirname, name));
+  contents["launch-helper.sh"] = Buffer.from(`#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(helperPath)} "$@"\n`);
+  fs.mkdirSync(installDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(hostDir, { recursive: true });
-  fs.writeFileSync(launcherPath, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(helperPath)} "$@"\n`, { mode: 0o755 });
-  fs.chmodSync(launcherPath, 0o755);
+  for (const name of files) {
+    const target = path.join(installDir, name);
+    fs.writeFileSync(target, contents[name], { mode: 0o700 });
+    fs.chmodSync(target, 0o700);
+  }
+  fs.writeFileSync(markerPath, JSON.stringify({ version: 1, files: Object.fromEntries(files.map((name) => [name, hash(contents[name])])) }, null, 2) + "\n", { mode: 0o600 });
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
   console.log(`Registered Firefox native helper: ${manifestPath}`);
+  console.log(`Installed helper: ${installDir}`);
   console.log(`Node executable: ${process.execPath}`);
 }
 
