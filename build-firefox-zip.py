@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Build a minimal temporary Firefox add-on from the current checkout."""
 import re
+import subprocess
 import zipfile
 from pathlib import Path
 
 
 def main():
     """Package the sidebar, its styles and referenced local font assets."""
+    if not Path("node_modules/purgecss/package.json").is_file():
+        raise SystemExit("PurgeCSS is not installed. Run 'npm ci' before building.")
+    subprocess.run(["node", "scripts/purge-css.js"], check=True)
+    purged_css = {Path(name): Path("build/purged-css") / name for name in ("sidebar.css", "privacy.css")}
     paths = [Path(name) for name in (
         "manifest.json", "background.js", "sidepanel.html", "sidebar.js", "sidebar.css", "page-overview.js", "privacy.html", "privacy.css",
         "icon-128.png", "claude.svg", "assets/login.svg",
@@ -17,7 +22,7 @@ def main():
         "assets/sidepanel.css",
     )]
     for css in [path for path in paths if path.suffix == ".css"]:
-        for reference in re.findall(r"url\(['\"]?([^)'\"]+)", css.read_text()):
+        for reference in re.findall(r"url\(['\"]?([^)'\"]+)", purged_css.get(css, css).read_text()):
             if reference.startswith("/assets/"):
                 paths.append(Path(reference.lstrip("/")))
     paths = sorted(set(paths))
@@ -26,7 +31,10 @@ def main():
         for path in paths:
             if not path.is_file():
                 raise FileNotFoundError(path)
-            archive.write(path, path.as_posix())
+            if path in purged_css:
+                archive.write(purged_css[path], path.as_posix())
+            else:
+                archive.write(path, path.as_posix())
     with zipfile.ZipFile(output) as archive:
         if archive.testzip() is not None:
             raise RuntimeError("ZIP integrity check failed")

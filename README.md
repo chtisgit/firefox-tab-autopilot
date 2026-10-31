@@ -23,7 +23,7 @@ The extension uses your existing Claude Code sign-in through a small Node.js hel
 
 - **Firefox 153 or later.** Running page scripts also requires Firefox's optional user-scripts permission.
 - **Node.js** and an installed, signed-in **Claude Code CLI**.
-- **Python 3** to build the extension ZIP.
+- **Python 3 and npm** to build the extension ZIP.
 - **Linux** for the included native helper installer.
 
 ### 1. Register the helper and build the extension
@@ -32,6 +32,7 @@ From the project directory, run:
 
 ```sh
 node native-host/install.js
+npm ci
 python3 build-firefox-zip.py
 ```
 
@@ -96,3 +97,16 @@ For registration details, troubleshooting, and uninstall instructions, see the [
 | `build-firefox-zip.py` | Builds the temporary Firefox add-on ZIP |
 | `vendor/` | Bundled markdown-it and DOMPurify browser builds and licenses |
 | `PLAN.md` | Project history and development notes |
+
+### CSS purging
+
+The ZIP build runs PurgeCSS on the project-authored `sidebar.css` and `privacy.css`. The source files remain unchanged; the purged copies are packaged in the ZIP. The already-purged inherited stylesheets in `assets/` are included as-is.
+
+To run the CSS step separately:
+
+```sh
+npm ci
+npm run purge:css
+```
+
+Purged files and lists of rejected selectors are written to `build/purged-css/`. The configuration scans the sidebar and privacy HTML and JavaScript, includes representative Markdown elements, and conservatively keeps font faces, CSS variables, and keyframes. When changing it, verify dynamic chat content, connection and error states, tool approvals and details, and keyboard focus.

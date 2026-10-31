@@ -1,0 +1,10 @@
+{
+  "name": "ai-automation-sidebar",
+  "private": true,
+  "scripts": {
+    "purge:css": "node scripts/purge-css.js"
+  },
+  "devDependencies": {
+    "purgecss": "8.0.0"
+  }
+}
