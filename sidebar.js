@@ -32,6 +32,8 @@ const approval = document.querySelector("#tool-approval");
 const toolDescription = document.querySelector("#tool-description");
 const toolUrl = document.querySelector("#tool-url");
 const toolCode = document.querySelector("#tool-code");
+const toolCountdown = document.querySelector("#tool-countdown");
+const toolCountdownTime = document.querySelector("#tool-countdown-time");
 const toolAllow = document.querySelector("#tool-allow");
 const toolDeny = document.querySelector("#tool-deny");
 const toolDetails = document.querySelector("#tool-details");
@@ -43,6 +45,9 @@ const toolDetailsOutcome = document.querySelector("#tool-details-outcome");
 const toolDetailsOutput = document.querySelector("#tool-details-output");
 let toolQueue = [];
 let currentTool = null;
+let toolPhase = null;
+let cancelPageOperation = null;
+let toolCountdownTimer = null;
 let connection;
 let handshakeTimer;
 let turn = null;
@@ -71,6 +76,7 @@ const TARGET_WINDOW_KEY = "tab-autopilot-target";
 const TARGET_TAB_KEY = "tab-autopilot-tab-id";
 const MAX_PROMPT_BYTES = 16 * 1024 * 1024;
 const CHUNK_UNITS = 32 * 1024;
+const PAGE_TOOL_TIMEOUT_MS = 30000;
 
 // Serialize snapshots so an older asynchronous write cannot overwrite a newer one.
 function saveConversation() {
@@ -126,7 +132,7 @@ function scrollToLatest() {
 function updateComposer() {
   const wasGenerating = !generationStatus.hidden;
   generationStatus.hidden = !turn;
-  if (turn) generationLabel.textContent = currentTool ? "Waiting for page approval…" : "Claude is generating…";
+  if (turn) generationLabel.textContent = toolPhase || "Claude is generating…";
   const busy = !!turn || !!resetRequestId;
   send.disabled = busy || changingTarget || !targetReady || !(targetPending ? activeTab : targetTab) || storageFailed || !message.value.trim();
   model.disabled = effort.disabled = conversationStarted || busy;
@@ -298,7 +304,11 @@ function connect() {
     clearTimeout(handshakeTimer);
     if (turn) {
       approval.hidden = true;
+      stopToolCountdown();
+      cancelPageOperation?.();
+      cancelPageOperation = null;
       currentTool = null;
+      toolPhase = null;
       toolQueue = [];
       const output = turn.output || addMessage("error", "The connection closed before Claude finished.");
       if (!turn.received) setMessageText(output, "The connection closed before Claude finished.", true);
@@ -369,6 +379,9 @@ function connect() {
       if (event.type === "tool_request") {
         toolQueue.push(event);
         void showNextTool();
+      } else if (event.type === "tool_cancelled") {
+        toolQueue = toolQueue.filter((request) => request.requestId !== event.requestId);
+        if (currentTool?.requestId === event.requestId) finishTool();
       } else if (event.type === "chat_delta" && typeof event.text === "string") {
         if (turn.afterTool) {
           turn.output = addMessage("assistant", "");
@@ -383,7 +396,11 @@ function connect() {
         scrollToLatest();
       } else if (event.type === "chat_error") {
         approval.hidden = true;
+        stopToolCountdown();
+        cancelPageOperation?.();
+        cancelPageOperation = null;
         currentTool = null;
+        toolPhase = null;
         toolQueue = [];
         if (turn.received) addMessage("error", event.error || "Claude Code failed.");
         else {
@@ -395,7 +412,11 @@ function connect() {
         void saveConversation().catch(() => {});
       } else if (event.type === "chat_done") {
         approval.hidden = true;
+        stopToolCountdown();
+        cancelPageOperation?.();
+        cancelPageOperation = null;
         currentTool = null;
+        toolPhase = null;
         toolQueue = [];
         if (!turn.received) {
           const output = turn.output || addMessage("assistant", "");
@@ -414,9 +435,31 @@ function connect() {
   port.postMessage({ type: "ping", id: "sidebar-handshake" });
 }
 
+// Update the displayed deadline locally; the helper sends only its expiry time.
+function startToolCountdown(request) {
+  stopToolCountdown();
+  if (!Number.isSafeInteger(request.expiresAt) || request.expiresAt < 0) return;
+  toolCountdown.hidden = false;
+  const update = () => {
+    const remaining = Math.max(0, request.expiresAt - Date.now());
+    const seconds = Math.ceil(remaining / 1000);
+    toolCountdownTime.textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+    if (remaining > 0) toolCountdownTimer = setTimeout(update, Math.min(remaining, 1000));
+    else { toolAllow.disabled = true; toolDeny.disabled = true; toolCountdownTimer = null; }
+  };
+  update();
+}
+
+// Stop the local display timer when the approval dialog closes or the turn ends.
+function stopToolCountdown() {
+  clearTimeout(toolCountdownTimer);
+  toolCountdownTimer = null;
+  toolCountdown.hidden = true;
+}
+
 // Return a tool outcome to the matching CLI turn; report failures explicitly.
 function answerTool(request, ok, text) {
-  if (turn?.id === request.id) {
+  if (turn?.id === request.id && currentTool === request) {
     if (!turn.received && turn.output?.textContent === "Thinking…") {
       turn.output.remove();
       history = history.filter((entry) => entry !== turn.output.record);
@@ -435,6 +478,7 @@ async function showNextTool() {
   if (currentTool || !toolQueue.length || !turn) return;
   const request = toolQueue.shift();
   currentTool = request;
+  toolPhase = "Preparing page tool…";
   updateComposer();
   try {
     if (!turn.tab) throw new Error("The automation target is not an HTTP or HTTPS page.");
@@ -461,11 +505,15 @@ async function showNextTool() {
     toolAllow.disabled = false;
     toolDeny.disabled = false;
     approval.hidden = false;
+    startToolCountdown(request);
+    toolPhase = "Waiting for page approval…";
+    updateComposer();
     toolDeny.focus();
   } catch (error) {
     if (currentTool === request) {
       answerTool(request, false, error.message);
       currentTool = null;
+      toolPhase = null;
       updateComposer();
       void showNextTool();
     }
@@ -474,8 +522,12 @@ async function showNextTool() {
 
 // Finish the current approval and show any subsequent request.
 function finishTool() {
+  stopToolCountdown();
+  cancelPageOperation?.();
+  cancelPageOperation = null;
   approval.hidden = true;
   currentTool = null;
+  toolPhase = null;
   updateComposer();
   void showNextTool();
 }
@@ -486,12 +538,41 @@ toolDeny.addEventListener("click", () => {
   finishTool();
 });
 
+// Stop waiting when navigation replaces the page or a browser operation never completes.
+async function runPageOperation(tabId, operation) {
+  let timer;
+  let rejectWait;
+  const interrupted = new Promise((resolve, reject) => {
+    rejectWait = reject;
+    timer = setTimeout(() => reject(new Error("The page tool did not finish within 30 seconds. Its script may still be running in the page.")), PAGE_TOOL_TIMEOUT_MS);
+  });
+  const onUpdated = (id, change) => {
+    if (id === tabId && (change.status === "loading" || change.url)) rejectWait(new Error("The page navigated before the tool returned. Its result is unavailable; inspect the current page before continuing."));
+  };
+  const onRemoved = (id) => { if (id === tabId) rejectWait(new Error("The automation tab closed before the tool returned.")); };
+  const onDetached = (id) => { if (id === tabId) rejectWait(new Error("The automation tab moved to another window before the tool returned.")); };
+  const cancel = () => rejectWait(new Error("The page tool request was cancelled."));
+  cancelPageOperation = cancel;
+  browser.tabs.onUpdated.addListener(onUpdated);
+  browser.tabs.onRemoved.addListener(onRemoved);
+  browser.tabs.onDetached.addListener(onDetached);
+  try { return await Promise.race([Promise.resolve().then(operation), interrupted]); }
+  finally {
+    clearTimeout(timer);
+    browser.tabs.onUpdated.removeListener(onUpdated);
+    browser.tabs.onRemoved.removeListener(onRemoved);
+    browser.tabs.onDetached.removeListener(onDetached);
+    if (cancelPageOperation === cancel) cancelPageOperation = null;
+  }
+}
+
 // Run a validated tool request and report its result to Claude.
 async function executeTool(request, mayRequestPermission) {
   if (!request || !turn?.tab || currentTool !== request) return;
   const tab = turn.tab;
   toolAllow.disabled = toolDeny.disabled = true;
-  generationLabel.textContent = "Running page tool…";
+  toolPhase = "Running page tool…";
+  updateComposer();
   try {
     if (request.name === "execute_script") {
       // Firefox exposes this optional API only after the user has granted it.
@@ -504,11 +585,12 @@ async function executeTool(request, mayRequestPermission) {
     }
     if (currentTool !== request || turn?.id !== request.id) return;
     const current = await browser.tabs.get(tab.id);
+    if (currentTool !== request || turn?.id !== request.id) return;
     if (current.url !== tab.url) throw new Error("The selected tab navigated before the operation was approved.");
     let result;
     if (request.name === "page_overview") {
       // Summarize the page in the tab's isolated content context.
-      result = await browser.scripting.executeScript({ target: { tabId: tab.id }, args: [request.arguments.selector || null], func: window.pageOverview });
+      result = await runPageOperation(tab.id, () => browser.scripting.executeScript({ target: { tabId: tab.id }, args: [request.arguments.selector || null], func: window.pageOverview }));
     } else {
       // Firefox 153 userScripts.execute runs supplied source and returns its value.
       const code = `(async () => {
@@ -528,7 +610,7 @@ async function executeTool(request, mayRequestPermission) {
           return JSON.stringify({ result: value === undefined ? null : value, logs });
         } catch (error) { return JSON.stringify({ error: String(error), logs }); }
       })()`;
-      result = await browser.userScripts.execute({ target: { tabId: tab.id }, world: "MAIN", js: [{ code }] });
+      result = await runPageOperation(tab.id, () => browser.userScripts.execute({ target: { tabId: tab.id }, world: "MAIN", js: [{ code }] }));
     }
     if (!result?.length) throw new Error("No result was returned from the page.");
     if (result[0].error) throw new Error(String(result[0].error));

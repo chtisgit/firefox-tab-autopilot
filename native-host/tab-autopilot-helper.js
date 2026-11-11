@@ -50,11 +50,16 @@ const bridge = net.createServer((socket) => {
       return socket.end(JSON.stringify({ ok: false, text: "Invalid or inactive browser tool request." }) + "\n");
     }
     const relay = { type: "tool_request", id: active.id, requestId: request.id, name: request.name, arguments: request.arguments };
+    if (Number.isSafeInteger(request.expiresAt) && request.expiresAt >= 0) relay.expiresAt = request.expiresAt;
     if (Buffer.byteLength(JSON.stringify(relay), "utf8") > MAX_MESSAGE_BYTES) {
       return socket.end(JSON.stringify({ ok: false, text: "Browser tool request is too large." }) + "\n");
     }
     toolRequests.set(request.id, { socket, turnId: active.id });
-    socket.on("close", () => toolRequests.delete(request.id));
+    socket.on("close", () => {
+      if (!toolRequests.delete(request.id)) return;
+      // Unblock the sidebar if the MCP client abandons or times out this request.
+      if (active?.id === relay.id) writeMessage({ type: "tool_cancelled", id: relay.id, requestId: request.id });
+    });
     writeMessage(relay);
   });
 });

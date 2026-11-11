@@ -18,8 +18,9 @@ function callHelper(name, args) {
     const socket = net.createConnection(socketPath);
     let data = "";
     socket.setEncoding("utf8");
-    const timeout = setTimeout(() => { socket.destroy(); reject(new Error("Browser tool approval timed out.")); }, 120000);
-    socket.on("connect", () => socket.write(JSON.stringify({ token, id: randomUUID(), name, arguments: args }) + "\n"));
+    const expiresAt = Date.now() + 120000;
+    const timeout = setTimeout(() => { socket.destroy(); reject(new Error("Browser tool timed out while waiting for approval or execution.")); }, 120000);
+    socket.on("connect", () => socket.write(JSON.stringify({ token, id: randomUUID(), name, arguments: args, expiresAt }) + "\n"));
     socket.on("data", (chunk) => {
       data += chunk;
       if (data.length > 1024 * 1024) { clearTimeout(timeout); socket.destroy(); return reject(new Error("Browser tool response is too large.")); }

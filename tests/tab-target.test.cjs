@@ -8,7 +8,7 @@ const { randomUUID } = require('node:crypto');
 
 function event() {
   const listeners = [];
-  return { addListener(fn) { listeners.push(fn); }, emit(...args) { for (const fn of listeners) fn(...args); } };
+  return { addListener(fn) { listeners.push(fn); }, removeListener(fn) { const index = listeners.indexOf(fn); if (index >= 0) listeners.splice(index, 1); }, emit(...args) { for (const fn of [...listeners]) fn(...args); } };
 }
 function element() {
   return {
@@ -60,8 +60,10 @@ const browser = {
   runtime: { connect() { return port; } },
 };
 const markdown = () => ({ renderer: { rules: {} }, utils: { escapeHtml: (s) => s }, render: (s) => s });
+let acceleratePageTimeout = false;
 const context = vm.createContext({
-  browser, console, crypto: { randomUUID }, TextEncoder, setTimeout, clearTimeout,
+  browser, console, crypto: { randomUUID }, TextEncoder,
+  setTimeout(fn, delay) { return setTimeout(fn, acceleratePageTimeout && delay === 30000 ? 20 : delay); }, clearTimeout,
   document: { querySelector: get, createElement: element },
   window: { markdownit: markdown, DOMPurify: { sanitize: (s) => s } },
   requestAnimationFrame(fn) { fn(); },
@@ -92,10 +94,65 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.equal(value('turn.tab.id'), 2, 'first prompt chooses the currently selected tab');
   assert.equal(get('.tab-target-summary').hidden, false, 'target is shown once selected');
   assert.match(sent.find((m) => m.type === 'chat_chunk').text, /second\.test/);
+  let finishPageTool;
+  browser.scripting = { executeScript() { return new Promise((resolve) => { finishPageTool = resolve; }); } };
+  get('#skip-approval').checked = true;
+  portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-1', name: 'page_overview', arguments: {} });
+  await flush();
+  assert.equal(get('#generation-label').textContent, 'Running page tool…');
   await browser.tabs.update(1);
   await flush();
+  assert.equal(get('#generation-label').textContent, 'Running page tool…', 'tab updates must not claim automatic approval is waiting');
   assert.equal(value('targetTab.id'), 2, 'browsing another tab keeps the target');
   assert.equal(get('#switch-target').disabled, true, 'cannot change target during response');
+  finishPageTool([{ result: 'Page overview' }]);
+  await flush();
+  assert.equal(sent.find((m) => m.type === 'tool_response' && m.requestId === 'tool-1')?.text, 'Page overview');
+  assert.equal(get('#generation-label').textContent, 'Claude is generating…');
+  let finishScript;
+  browser.userScripts = { execute() { return new Promise((resolve) => { finishScript = resolve; }); } };
+  portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-2', name: 'execute_script', arguments: { code: 'location.href = "/next";' } });
+  await flush();
+  updated.emit(2, { status: 'loading' }, clone(tabs.get(2)));
+  await flush();
+  assert.match(sent.find((m) => m.type === 'tool_response' && m.requestId === 'tool-2')?.text, /page navigated/i, 'navigation must unblock an unresolved script');
+  finishScript([{ result: '{"result":null,"logs":[]}' }]);
+  await flush();
+  assert.equal(sent.filter((m) => m.type === 'tool_response' && m.requestId === 'tool-2').length, 1, 'late results must be ignored');
+  portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-3', name: 'execute_script', arguments: { code: 'return 1;' } });
+  await flush();
+  portMessages.emit({ type: 'tool_cancelled', id: value('turn.id'), requestId: 'tool-3' });
+  await flush();
+  assert.equal(value('currentTool'), null, 'an abandoned request must not block the queue');
+  assert.equal(sent.some((m) => m.type === 'tool_response' && m.requestId === 'tool-3'), false);
+  portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-4', name: 'page_overview', arguments: {} });
+  await flush();
+  finishPageTool([{ result: 'Next overview' }]);
+  await flush();
+  assert.equal(sent.find((m) => m.type === 'tool_response' && m.requestId === 'tool-4')?.text, 'Next overview', 'later tools run after cancellation');
+  acceleratePageTimeout = true;
+  portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-5', name: 'execute_script', arguments: { code: 'await new Promise(() => {});' } });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await flush();
+  assert.match(sent.find((m) => m.type === 'tool_response' && m.requestId === 'tool-5')?.text, /did not finish within 30 seconds/i);
+  assert.equal(value('currentTool'), null, 'a stalled browser operation must not block the queue');
+  acceleratePageTimeout = false;
+  get('#skip-approval').checked = false;
+  portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-6', name: 'page_overview', arguments: {}, expiresAt: Date.now() + 100 });
+  await flush();
+  assert.equal(get('#tool-countdown').hidden, false, 'manual approval shows the deadline');
+  assert.equal(get('#tool-countdown-time').textContent, '00:01');
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(get('#tool-countdown-time').textContent, '00:00');
+  assert.equal(get('#tool-allow').disabled, true, 'approval cannot be granted after the deadline');
+  portMessages.emit({ type: 'tool_cancelled', id: value('turn.id'), requestId: 'tool-6' });
+  await flush();
+  assert.equal(get('#tool-countdown').hidden, true, 'cancellation clears the countdown');
+  portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-7', name: 'page_overview', arguments: {}, expiresAt: Date.now() + 65000 });
+  await flush();
+  assert.equal(get('#tool-countdown-time').textContent, '01:05', 'countdown is formatted in minutes and seconds');
+  get('#tool-deny').dispatch('click');
+  assert.equal(get('#tool-countdown').hidden, true, 'denial clears the countdown');
   assert.equal(get('#go-to-target').hidden, false);
   get('#go-to-target').dispatch('click');
   await flush();

@@ -89,6 +89,7 @@ html, body { margin: 0; min-height: 100%; }
 .tool-dialog h2 { font-size: 19px; margin: 0 0 10px; }
 .tool-dialog p { font-size: 13px; line-height: 1.5; margin: 8px 0; overflow-wrap: anywhere; }
 .tool-url { color: #706d65; }
+.tool-countdown { color: #706d65; font-variant-numeric: tabular-nums; }
 .tool-dialog pre { padding: 10px; max-height: 35vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f0ede7; border-radius: 7px; font-size: 12px; }
 .tool-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .tool-actions button { border: 1px solid #d3cec4; border-radius: 8px; padding: 8px 14px; background: #fff; color: #34322e; font: inherit; cursor: pointer; }
