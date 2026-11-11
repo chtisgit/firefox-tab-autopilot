@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+PROTOCOL = json.loads((ROOT / 'native-host/protocol-version.json').read_text())['version']
 BOOTSTRAP = r'''const net = require('node:net'); const { EventEmitter } = require('node:events');
 net.createServer = () => { const server = new EventEmitter(); server.listen = (path, cb) => { server.listening = true; process.nextTick(cb); }; server.close = () => { server.listening = false; }; return server; };
 require('node:os').homedir = () => HOME_PATH; require(HELPER_PATH);'''
@@ -37,12 +38,12 @@ for runtime in filter(None, (shutil.which('node'), shutil.which('bun'))):
         second = start(runtime, home, helper)
         try:
             for index, process in enumerate((first, second), start=1):
-                assert send(process, {'type': 'ping', 'id': 'old'})['protocolVersion'] == 1
+                assert send(process, {'type': 'ping', 'id': 'old'})['protocolVersion'] == PROTOCOL
                 denied = send(process, {'type': 'open_chat', 'id': 'no-version', 'conversationId': f'12345678-1234-4234-8234-123456789ab{index}', 'create': True})
                 assert denied['type'] == 'open_chat_error' and 'protocol' in denied['error']
-                assert send(process, {'type': 'ping', 'id': 'wrong', 'protocolVersion': 2})['protocolVersion'] == 1
+                assert send(process, {'type': 'ping', 'id': 'wrong', 'protocolVersion': PROTOCOL + 1})['protocolVersion'] == PROTOCOL
                 assert send(process, {'type': 'open_chat', 'id': 'wrong-version'})['type'] == 'open_chat_error'
-                assert send(process, {'type': 'ping', 'id': 'matching', 'protocolVersion': 1})['protocolVersion'] == 1
+                assert send(process, {'type': 'ping', 'id': 'matching', 'protocolVersion': PROTOCOL})['protocolVersion'] == PROTOCOL
                 opened = send(process, {'type': 'open_chat', 'id': 'matching', 'conversationId': f'12345678-1234-4234-8234-123456789ab{index}', 'create': True})
                 assert opened['type'] == 'open_chat_done', opened
         finally:
@@ -60,7 +61,7 @@ for runtime in filter(None, (shutil.which('node'), shutil.which('bun'))):
                 version.write_text(contents)
             process = start(runtime, home, copied / helper.name)
             try:
-                assert send(process, {'type': 'ping', 'id': 'test', 'protocolVersion': 1})['protocolVersion'] is None
+                assert send(process, {'type': 'ping', 'id': 'test', 'protocolVersion': PROTOCOL})['protocolVersion'] is None
                 assert send(process, {'type': 'open_chat', 'id': 'test'})['type'] == 'open_chat_error'
             finally:
                 stop(process)

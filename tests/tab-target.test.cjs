@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { randomUUID } = require('node:crypto');
+const protocolVersion = JSON.parse(fs.readFileSync('native-host/protocol-version.json', 'utf8')).version;
 
 function event() {
   const listeners = [];
@@ -67,7 +68,7 @@ const markdown = () => ({ renderer: { rules: {} }, utils: { escapeHtml: (s) => s
 let acceleratePageTimeout = false;
 const context = vm.createContext({
   browser, console, crypto: { randomUUID }, TextEncoder,
-  async fetch() { return { ok: true, async json() { return { version: 1 }; } }; },
+  async fetch() { return { ok: true, async json() { return { version: protocolVersion }; } }; },
   setTimeout(fn, delay) { return setTimeout(fn, acceleratePageTimeout && delay === 30000 ? 20 : delay); }, clearTimeout,
   document: { querySelector: get, createElement: element },
   window: { markdownit: markdown, DOMPurify: { sanitize: (s) => s } },
@@ -81,7 +82,7 @@ const value = (expression) => vm.runInContext(expression, context);
 (async () => {
   vm.runInContext(script, context);
   await flush();
-  portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion: 1 });
+  portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion });
   portMessages.emit({ type: 'open_chat_done', id: 'sidebar-open', resumed: false });
   await flush();
   assert.equal(value('targetTab'), null, 'opening the sidebar does not fix a target');
@@ -209,7 +210,7 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.equal(value('turn.tab.id'), 2, 'new conversation chooses its first prompt tab');
   portMessages.emit({ type: 'chat_done', id: value('turn.id') });
   await flush();
-  for (const reported of [undefined, null, 0, '1', 2]) {
+  for (const reported of [undefined, null, 0, String(protocolVersion), protocolVersion + 1]) {
     value('connect()');
     const openCount = sent.filter((message) => message.type === 'open_chat').length;
     portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion: reported });
@@ -217,7 +218,7 @@ const value = (expression) => vm.runInContext(expression, context);
     assert.equal(sent.filter((message) => message.type === 'open_chat').length, openCount, 'incompatible helper must not open a chat');
     assert.equal(get('#status').textContent, 'Incompatible local helper.');
     assert.match(get('#detail').textContent, /protocol/i);
-    if (reported === 2) assert.match(get('#detail').textContent, /Update the extension/);
+    if (reported === protocolVersion + 1) assert.match(get('#detail').textContent, /Update the extension/);
     else assert.match(get('#detail').textContent, /installer/);
   }
   value('protocolVersion = 2; connect()');
@@ -225,10 +226,10 @@ const value = (expression) => vm.runInContext(expression, context);
   portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion: 1 });
   assert.equal(sent.filter((message) => message.type === 'open_chat').length, oldOpenCount);
   assert.match(get('#detail').textContent, /installer/);
-  value('protocolVersion = 1');
+  value(`protocolVersion = ${protocolVersion}`);
   value('connect()');
   const openCount = sent.filter((message) => message.type === 'open_chat').length;
-  portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion: 1 });
+  portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion });
   assert.equal(sent.filter((message) => message.type === 'open_chat').length, openCount + 1, 'retry with matching helper opens a chat');
   portMessages.emit({ type: 'open_chat_done', id: 'sidebar-open', resumed: true });
   await flush();
