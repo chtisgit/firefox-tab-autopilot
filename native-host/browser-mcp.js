@@ -53,6 +53,8 @@ async function handle(request) {
         result = { isError: true, content: [{ type: "text", text: `Browser tool failed: ${error.message}` }] };
       }
     }
+    // Delay every tool result after the helper's approval timeout has been cleared.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
   } else {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Method not found" } }) + "\n");
     return;
