@@ -5,6 +5,17 @@ const connectionView = document.querySelector("#connection-view");
 const chatView = document.querySelector("#chat-view");
 const connectionIndicator = document.querySelector("#connection-indicator");
 const newChat = document.querySelector("#new-chat");
+const targetBar = document.querySelector("#tab-target");
+const targetSummary = document.querySelector(".tab-target-summary");
+const targetTitle = document.querySelector("#target-title");
+const targetActions = document.querySelector(".tab-target-actions");
+const switchTarget = document.querySelector("#switch-target");
+const goToTarget = document.querySelector("#go-to-target");
+const switchDialog = document.querySelector("#switch-target-dialog");
+const switchName = document.querySelector("#switch-target-name");
+const switchUrl = document.querySelector("#switch-target-url");
+const cancelTarget = document.querySelector("#cancel-target");
+const confirmTarget = document.querySelector("#confirm-target");
 const composer = document.querySelector(".composer");
 const message = document.querySelector("#message");
 const send = document.querySelector("#send");
@@ -48,6 +59,16 @@ let saveQueue = Promise.resolve();
 let saveTimer;
 let storageFailed = false;
 let pendingConversationId = null;
+let sidebarWindowId;
+let targetTab = null;
+let activeTab = null;
+let targetReady = false;
+let targetPending = true;
+let changingTarget = false;
+let targetRefresh = 0;
+let proposedTarget = null;
+const TARGET_WINDOW_KEY = "tab-autopilot-target";
+const TARGET_TAB_KEY = "tab-autopilot-tab-id";
 const MAX_PROMPT_BYTES = 16 * 1024 * 1024;
 const CHUNK_UNITS = 32 * 1024;
 
@@ -107,12 +128,114 @@ function updateComposer() {
   generationStatus.hidden = !turn;
   if (turn) generationLabel.textContent = currentTool ? "Waiting for page approval…" : "Claude is generating…";
   const busy = !!turn || !!resetRequestId;
-  send.disabled = busy || storageFailed || !message.value.trim();
+  send.disabled = busy || changingTarget || !targetReady || !(targetPending ? activeTab : targetTab) || storageFailed || !message.value.trim();
   model.disabled = effort.disabled = conversationStarted || busy;
   newChat.disabled = busy || storageFailed || chatView.hidden;
   message.disabled = !!resetRequestId;
+  updateTargetControls();
   if (wasGenerating !== !!turn) scrollToLatest();
 }
+
+// Display the chosen target and actions for the active tab in this window.
+function updateTargetControls() {
+  targetBar.hidden = chatView.hidden || !targetReady || targetPending || (!targetTab && !activeTab);
+  targetSummary.hidden = !targetTab;
+  targetTitle.textContent = targetTab ? (targetTab.title || targetTab.url || "Untitled tab") : "";
+  targetTitle.title = targetTab?.url || "";
+  const different = !targetPending && !!activeTab && activeTab.id !== targetTab?.id;
+  targetActions.hidden = !different;
+  switchTarget.hidden = !different;
+  switchTarget.disabled = !!turn || !!resetRequestId || changingTarget;
+  goToTarget.hidden = !different || !targetTab;
+  goToTarget.disabled = changingTarget;
+}
+
+// Refresh only this window's active tab and target; stale queries cannot overwrite newer events.
+async function refreshTarget() {
+  if (sidebarWindowId == null || !targetReady) return;
+  const serial = ++targetRefresh;
+  const [tabs, selected] = await Promise.all([
+    browser.tabs.query({ windowId: sidebarWindowId }),
+    targetTab ? browser.tabs.get(targetTab.id).catch(() => null) : Promise.resolve(null),
+  ]);
+  if (serial !== targetRefresh) return;
+  activeTab = tabs.find((tab) => tab.active) || null;
+  targetTab = selected?.windowId === sidebarWindowId ? selected : null;
+  updateComposer();
+}
+
+// Restore a target using a tab session marker, avoiding reuse of transient tab IDs.
+async function initializeTarget() {
+  const marker = await browser.sessions.getWindowValue(sidebarWindowId, TARGET_WINDOW_KEY);
+  const tabs = await browser.tabs.query({ windowId: sidebarWindowId });
+  activeTab = tabs.find((tab) => tab.active) || null;
+  targetPending = marker == null || marker === "pending";
+  if (typeof marker === "string" && marker !== "none" && marker !== "pending") {
+    const markers = await Promise.all(tabs.map((tab) => browser.sessions.getTabValue(tab.id, TARGET_TAB_KEY).catch(() => null)));
+    const matches = tabs.filter((tab, index) => markers[index] === marker);
+    targetTab = matches.length === 1 ? matches[0] : null;
+  } else targetTab = null;
+  targetReady = true;
+  await refreshTarget();
+}
+
+// Ask before assigning the active tab as the new automation target.
+switchTarget.addEventListener("click", () => {
+  if (targetPending || !activeTab || turn || resetRequestId || changingTarget || activeTab.id === targetTab?.id) return;
+  proposedTarget = { id: activeTab.id, title: activeTab.title || "Untitled tab", url: activeTab.url || "" };
+  switchName.textContent = proposedTarget.title;
+  switchUrl.textContent = proposedTarget.url || "No address available";
+  switchDialog.showModal();
+  cancelTarget.focus();
+});
+cancelTarget.addEventListener("click", () => switchDialog.close());
+confirmTarget.addEventListener("click", async () => {
+  if (!proposedTarget || turn || resetRequestId || changingTarget) return;
+  const proposed = proposedTarget;
+  changingTarget = true;
+  confirmTarget.disabled = true;
+  updateComposer();
+  try {
+    const tab = await browser.tabs.get(proposed.id);
+    if (!tab.active || tab.windowId !== sidebarWindowId || (tab.url || "") !== proposed.url) throw new Error("The selected tab changed. Please try again.");
+    const marker = crypto.randomUUID();
+    await browser.sessions.setTabValue(tab.id, TARGET_TAB_KEY, marker);
+    const current = await browser.tabs.get(tab.id);
+    if (!current.active || current.windowId !== sidebarWindowId || (current.url || "") !== proposed.url || turn || resetRequestId) throw new Error("The selected tab changed. Please try again.");
+    await browser.sessions.setWindowValue(sidebarWindowId, TARGET_WINDOW_KEY, marker);
+    targetTab = current;
+    switchDialog.close();
+    await refreshTarget();
+  } catch (error) {
+    switchDialog.close();
+    permissionNote.textContent = `Could not change automation tab: ${error.message || error}`;
+    permissionNote.hidden = false;
+  } finally {
+    proposedTarget = null;
+    changingTarget = false;
+    confirmTarget.disabled = false;
+    updateComposer();
+  }
+});
+goToTarget.addEventListener("click", () => {
+  if (targetTab) void browser.tabs.update(targetTab.id, { active: true }).catch(() => refreshTarget());
+});
+browser.tabs.onActivated.addListener((info) => { if (info.windowId === sidebarWindowId) void refreshTarget().catch(console.error); });
+browser.tabs.onUpdated.addListener((id) => { if (id === targetTab?.id || id === activeTab?.id) void refreshTarget().catch(console.error); });
+browser.tabs.onRemoved.addListener((id) => {
+  if (id === targetTab?.id) {
+    targetTab = null;
+    void browser.sessions.setWindowValue(sidebarWindowId, TARGET_WINDOW_KEY, "none").catch(console.error);
+  }
+  void refreshTarget().catch(console.error);
+});
+browser.tabs.onDetached.addListener((id, info) => {
+  if (info.oldWindowId === sidebarWindowId && id === targetTab?.id) {
+    targetTab = null;
+    void browser.sessions.setWindowValue(sidebarWindowId, TARGET_WINDOW_KEY, "none").catch(console.error);
+    void refreshTarget().catch(console.error);
+  }
+});
 
 // Add plain text to the conversation without interpreting model output as HTML.
 function addMessage(kind, text, saved = null) {
@@ -220,13 +343,16 @@ function connect() {
       conversationStarted = false;
       hasClaudeSession = false;
       lastSuccessfulTabId = undefined;
+      targetTab = null;
+      targetPending = true;
+      targetRefresh++;
       history = [];
       messages.replaceChildren();
       messages.hidden = true;
       welcome.hidden = false;
       message.value = "";
       if (toolDetails.open) toolDetails.close();
-      void saveConversation().then(() => {
+      void browser.sessions.setWindowValue(sidebarWindowId, TARGET_WINDOW_KEY, "pending").then(() => saveConversation()).then(() => {
         if (connection !== port) return;
         if (event.previousId) port.postMessage({ type: "discard_chat", conversationId: event.previousId });
         pendingConversationId = null;
@@ -311,7 +437,7 @@ async function showNextTool() {
   currentTool = request;
   updateComposer();
   try {
-    if (!turn.tab) throw new Error("No HTTP or HTTPS page was active when the message was sent.");
+    if (!turn.tab) throw new Error("The automation target is not an HTTP or HTTPS page.");
     const tab = await browser.tabs.get(turn.tab.id);
     if (currentTool !== request || turn?.id !== request.id) return;
     if (!/^https?:\/\//i.test(tab.url || "")) throw new Error("The selected tab is not an HTTP or HTTPS page.");
@@ -466,7 +592,7 @@ function shortenTabField(value, limit) {
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const prompt = message.value.trim();
-  if (!prompt || turn || resetRequestId || !connection || chatView.hidden) return;
+  if (!prompt || turn || resetRequestId || changingTarget || switchDialog.open || !(targetPending ? activeTab : targetTab) || !connection || chatView.hidden) return;
   const bytes = new TextEncoder().encode(prompt).byteLength;
   if (bytes > MAX_PROMPT_BYTES) {
     addMessage("error", "Message is too large. The current limit is 16 MiB of UTF-8 text.");
@@ -479,19 +605,32 @@ composer.addEventListener("submit", async (event) => {
   const output = addMessage("assistant", "Thinking…");
   turn = { id, output, received: false, markdown: "", tab: null };
   const thisTurn = turn;
+  const choosingInitialTarget = targetPending;
   message.value = "";
   updateComposer();
   try {
-    // Bind all tools in this turn to the tab that was active at submission.
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    // The first prompt picks the current tab; later prompts keep the chosen target.
+    const tab = choosingInitialTarget ? (await browser.tabs.query({ active: true, windowId: sidebarWindowId }))[0] : await browser.tabs.get(targetTab.id);
     if (turn !== thisTurn) return;
+    if (!tab) throw new Error("No active tab is available. Choose a tab and try again.");
+    if (tab.windowId !== sidebarWindowId) throw new Error("The automation tab is no longer in this window. Choose another tab.");
+    if (choosingInitialTarget) {
+      const marker = crypto.randomUUID();
+      await browser.sessions.setTabValue(tab.id, TARGET_TAB_KEY, marker);
+      await browser.sessions.setWindowValue(sidebarWindowId, TARGET_WINDOW_KEY, marker);
+      if (turn !== thisTurn) return;
+      targetRefresh++;
+      targetPending = false;
+      targetTab = tab;
+      void refreshTarget().catch(console.error);
+    }
     if (tab?.id != null && /^https?:\/\//i.test(tab.url || "")) thisTurn.tab = { id: tab.id, url: tab.url };
     thisTurn.selectedTabId = tab?.id ?? null;
     // Include page metadata on the first successful turn and after a tab switch.
     let outgoingPrompt = prompt;
     if (thisTurn.selectedTabId !== lastSuccessfulTabId) {
       const metadata = { tabId: thisTurn.selectedTabId, title: shortenTabField(tab?.title, 50), url: shortenTabField(tab?.url, 150) };
-      outgoingPrompt += `\n\n[Active tab: ${JSON.stringify(metadata)}]`;
+      outgoingPrompt += `\n\n[Automation tab: ${JSON.stringify(metadata)}]`;
     }
     const outgoingBytes = new TextEncoder().encode(outgoingPrompt).byteLength;
     if (outgoingBytes > MAX_PROMPT_BYTES) throw new Error("Message and tab information exceed the 16 MiB limit.");
@@ -503,6 +642,11 @@ composer.addEventListener("submit", async (event) => {
     updateComposer();
   } catch (error) {
     try { connection.postMessage({ type: "chat_cancel", id }); } catch (_) {}
+    if (choosingInitialTarget) {
+      targetTab = null;
+      targetPending = true;
+      void browser.sessions.setWindowValue(sidebarWindowId, TARGET_WINDOW_KEY, "pending").catch(console.error);
+    }
     message.value = prompt;
     setMessageText(output, `Could not send message: ${error.message}`, true);
     turn = null;
@@ -539,6 +683,8 @@ reconnect.addEventListener("click", connect);
 async function initializeConversation() {
   try {
     const currentWindow = await browser.windows.getCurrent();
+    sidebarWindowId = currentWindow.id;
+    await initializeTarget();
     let windowKey = await browser.sessions.getWindowValue(currentWindow.id, "tab-autopilot-conversation-key");
     if (typeof windowKey !== "string" || !/^[0-9a-f-]{36}$/i.test(windowKey)) {
       windowKey = crypto.randomUUID();

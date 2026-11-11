@@ -21,6 +21,13 @@
         <span id="connection-indicator" class="connection-indicator" hidden><span aria-hidden="true"></span> Helper connected</span>
         <button id="new-chat" class="new-chat" type="button" hidden>+ New chat</button>
       </header>
+      <section id="tab-target" class="tab-target" aria-label="Automation target" hidden>
+        <div class="tab-target-summary" hidden><span>Automating:</span> <strong id="target-title"></strong></div>
+        <div class="tab-target-actions">
+          <button id="switch-target" type="button" hidden>Automate this tab</button>
+          <button id="go-to-target" type="button" hidden>Go to automated tab</button>
+        </div>
+      </section>
       <section id="connection-view" class="connection" aria-labelledby="connection-title">
         <img src="/assets/login.svg" alt="" width="96" height="96" />
         <h1 id="connection-title" class="font-heading">Connect to Claude</h1>
@@ -75,6 +82,18 @@
           <p class="composer-note">Ctrl+Enter sends the message.<span class="composer-note-separator" aria-hidden="true">·</span><a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a></p>
         </div>
       </section>
+      <dialog id="switch-target-dialog" class="tool-details target-dialog" aria-labelledby="switch-target-title">
+        <div class="target-dialog-content">
+          <h2 id="switch-target-title">Change automation tab?</h2>
+          <p>Claude will use this tab for subsequent messages and page tools:</p>
+          <p id="switch-target-name" class="target-dialog-name"></p>
+          <p id="switch-target-url" class="tool-url"></p>
+          <div class="tool-actions">
+            <button id="cancel-target" type="button">Cancel</button>
+            <button id="confirm-target" type="button">Automate this tab</button>
+          </div>
+        </div>
+      </dialog>
       <dialog id="tool-details" class="tool-details" aria-labelledby="tool-details-title">
         <div class="tool-details-header">
           <h2 id="tool-details-title"></h2>

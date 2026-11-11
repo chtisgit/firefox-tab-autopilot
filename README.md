@@ -57,9 +57,9 @@ Temporary add-ons need to be loaded again after Firefox exits. If the sidebar wa
 
 Select a model and effort, type your message, and send it. Those settings remain fixed after the first message to keep the conversation consistent. Use **New chat** when you want to change them or start over.
 
-Browser tools use the tab that was active when you sent the message, targeting its current HTTP or HTTPS page for each request. They check that its URL has not changed between the request and execution. Firefox-restricted pages and site restrictions can prevent access.
+The sidebar shows the automation tab, initially chosen from the active tab when you send the first message in a conversation. You can browse other tabs while Claude works; use **Automate this tab** and confirm to change the target, or **Go to automated tab** to return to it. Switching targets is disabled during a response. If the target closes or moves to another window, choose a new one. The target is remembered per window when the sidebar is reopened. A new chat chooses its target when its first message is sent.
 
-The first message in a conversation includes the active tab's ID, title, and URL for Claude. The same information is included again when you send a message from a different tab.
+Browser tools use the target tab's current HTTP or HTTPS page for each request and check that its URL has not changed between the request and execution. Firefox-restricted pages and site restrictions can prevent access. The first message in a conversation includes the target tab's ID, title, and URL for Claude; this information is included again after changing targets.
 
 See the [privacy notice](privacy.html) for what the extension sends and stores, and for how to remove local data.
 

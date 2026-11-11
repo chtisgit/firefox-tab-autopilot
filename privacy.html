@@ -13,14 +13,14 @@
 
     <h2>Information sent to Claude</h2>
     <ul>
-      <li>Your chat messages, model and effort settings, and the active tab's ID, title, and URL. The tab information is included on the first message and when you send from a different tab. Titles and URLs in this metadata are shortened to 50 and 150 characters respectively.</li>
+      <li>Your chat messages, model and effort settings, and the automation tab's ID, title, and URL. The tab information is included on the first message and after you change the automation tab. Titles and URLs in this metadata are shortened to 50 and 150 characters respectively.</li>
       <li>When Claude uses the page overview tool, an outline of the selected page or region, which can include its URL, text, labels, links and selectors.</li>
       <li>When Claude runs a page script, its result and captured console output. A script can read and modify the page, including data available to JavaScript, and may make network requests subject to browser and site restrictions. It can read passwords present in page fields and send them to Claude in its output or to another destination through a network request. It does not automatically have access to passwords stored in your password manager that have not been entered or filled into the page.</li>
     </ul>
     <p><strong>Anthropic or your configured provider may receive sensitive information from websites you view</strong> when a page tool is used. Page content, URLs, prompts, and script output may contain personal communications, passwords, financial or health information, and other sensitive data. The tab metadata limits do not limit URLs or other content returned by a page tool. Tool responses are bounded and may be truncated.</p>
 
     <h2>Your choices</h2>
-    <p>The extension does not automatically give Claude access to website content as you browse. Claude can request page tools only during a response to a prompt you send, and those tools target the tab that was active when you sent that prompt. Each request uses that tab's current page, which may have changed since the prompt. A script that has already run can leave page changes, timers, or event listeners active after the response ends, until the page is closed or navigated away.</p>
+    <p>The extension does not automatically give Claude access to website content as you browse. Claude can request page tools only during a response to a prompt you send, and those tools target the automation tab shown in the sidebar. You can change that tab with confirmation between responses. Each request uses that tab's current page, which may have changed since the prompt. A script that has already run can leave page changes, timers, or event listeners active after the response ends, until the page is closed or navigated away.</p>
     <p>The sidebar asks you to approve each page overview and script by default, showing the target page and, for scripts, the code. You can deny a request. The <strong>Don't ask for permission</strong> switch skips these confirmations until the sidebar is reopened. Running scripts also requires Firefox's optional user-scripts permission, which you can manage in Firefox's add-on settings.</p>
     <p>Firefox displays the extension's declared data categories when it is installed. The tab metadata is sent with prompts even when no page tool has been approved.</p>
 
