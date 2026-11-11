@@ -14,7 +14,7 @@ def main():
     purged_css = {Path(name): Path("build/purged-css") / name for name in ("sidebar.css", "privacy.css")}
     paths = [Path(name) for name in (
         "manifest.json", "background.js", "sidepanel.html", "sidebar.js", "sidebar.css", "page-overview.js", "privacy.html", "privacy.css",
-        "icon-128.png", "claude.svg", "assets/login.svg",
+        "icon-128.png", "icon-256.png", "claude.svg", "assets/login.svg",
         "assets/SourceSerif4.LICENSE",
         "vendor/markdown-it.min.js", "vendor/markdown-it.LICENSE",
         "vendor/purify.min.js", "vendor/dompurify.LICENSE",

@@ -5,9 +5,12 @@ html, body { margin: 0; min-height: 100%; }
 .sidebar { height: 100vh; display: flex; flex-direction: column; font-family: system-ui, sans-serif; }
 .sidebar .font-heading { font-family: inherit; }
 .sidebar-header { display: flex; align-items: center; gap: 10px; padding: 8px 10px; font-size: 18px; border-bottom: 1px solid #e8e5df; }
-.sidebar-logo { flex: 0 1 150px; min-width: 0; height: auto; }
+.sidebar-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sidebar-logo { flex: none; width: 36px; height: 36px; }
+.sidebar-name { overflow: hidden; color: #292720; font-family: "Source Serif 4", Georgia, serif; font-size: 23px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .connection-indicator { display: flex; align-items: center; gap: 6px; margin-left: auto; color: #77756e; font-size: 11px; white-space: nowrap; }
 .connection-indicator span { width: 7px; height: 7px; border-radius: 50%; background: #769575; }
+@media (max-width: 420px) { .connection-indicator { gap: 0; font-size: 0; } }
 .new-chat { border: 1px solid #dedbd3; border-radius: 8px; padding: 6px 8px; background: transparent; color: #716e66; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .new-chat:hover:not(:disabled) { background: #f1eee8; color: #bf5c3b; }
 .new-chat:disabled { opacity: .5; cursor: default; }

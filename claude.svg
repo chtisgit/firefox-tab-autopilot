@@ -7,5 +7,5 @@
     <line x1="14" y1="-14" x2="32" y2="-32" />
     <line x1="14" y1="14" x2="32" y2="32" />
   </g>
-  <text x="150" y="100" font-family="Georgia, &#39;Times New Roman&#39;, serif" font-size="85" font-weight="bold" fill="#c15f3c" letter-spacing="-2">claude</text>
+  <text x="150" y="100" font-family="Helvetica, Arial, sans-serif" font-size="85" font-weight="bold" fill="#c15f3c" letter-spacing="-2">claude</text>
 </svg>

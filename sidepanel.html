@@ -17,14 +17,17 @@
   <body>
     <main class="sidebar bg-bg-100 text-text-100">
       <header class="sidebar-header">
-        <img class="sidebar-logo" src="/claude.svg" alt="Claude" width="150" height="45" />
-        <span id="connection-indicator" class="connection-indicator" hidden><span aria-hidden="true"></span> Helper connected</span>
+        <div class="sidebar-brand">
+          <img class="sidebar-logo" src="/icon-256.png" alt="" width="36" height="36" />
+          <span class="sidebar-name">Tab Autopilot</span>
+        </div>
+        <span id="connection-indicator" class="connection-indicator" title="Helper connected" hidden><span aria-hidden="true"></span> Helper connected</span>
         <button id="new-chat" class="new-chat" type="button" hidden>+ New chat</button>
       </header>
       <section id="tab-target" class="tab-target" aria-label="Automation target" hidden>
         <div class="tab-target-summary" hidden><span>Automating:</span> <strong id="target-title"></strong></div>
         <div class="tab-target-actions">
-          <button id="switch-target" type="button" hidden>Automate this tab</button>
+          <button id="switch-target" type="button" hidden>Automate current tab</button>
           <button id="go-to-target" type="button" hidden>Go to automated tab</button>
         </div>
       </section>
@@ -90,7 +93,7 @@
           <p id="switch-target-url" class="tool-url"></p>
           <div class="tool-actions">
             <button id="cancel-target" type="button">Cancel</button>
-            <button id="confirm-target" type="button">Automate this tab</button>
+            <button id="confirm-target" type="button">Automate current tab</button>
           </div>
         </div>
       </dialog>
