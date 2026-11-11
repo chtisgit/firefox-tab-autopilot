@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 1 || ! -d "$1" ]]; then
+  printf 'Usage: %s DIRECTORY\n' "$0" >&2
+  exit 1
+fi
+
+tmp=
+trap '[[ -z "$tmp" ]] || rm -f -- "$tmp"' EXIT
+
+while IFS= read -r -d '' file; do
+  tmp=$(mktemp "${file}.tmp.XXXXXX")
+
+  npx prettier --parser babel "$file" > "$tmp"
+  chmod --reference="$file" "$tmp"
+  mv -- "$tmp" "$file"
+
+  tmp=
+done < <(find "$1" -type f -name '*.js' -print0)

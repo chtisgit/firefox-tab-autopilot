@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Privacy — AI Automation Sidebar</title>
+  <title>Privacy — Tab Autopilot</title>
   <link rel="stylesheet" href="/privacy.css" />
 </head>
 <body>
   <main>
     <h1>Privacy notice</h1>
-    <p>AI Automation Sidebar connects Firefox to Claude Code through a local helper. <strong>Every prompt you enter is sent to Claude Code and will be sent to Anthropic when you use Anthropic's Claude service.</strong> If Claude Code is configured to use a different provider, prompts go to that provider instead. Page data returned by tools may also be sent to the configured provider. The extension does not operate its own remote server or collect analytics.</p>
+    <p>Tab Autopilot connects Firefox to Claude Code through a local helper. <strong>Every prompt you enter is sent to Claude Code and will be sent to Anthropic when you use Anthropic's Claude service.</strong> If Claude Code is configured to use a different provider, prompts go to that provider instead. Page data returned by tools may also be sent to the configured provider. The extension does not operate its own remote server or collect analytics.</p>
 
     <h2>Information sent to Claude</h2>
     <ul>
@@ -25,7 +25,7 @@
     <p>Firefox displays the extension's declared data categories when it is installed. The tab metadata is sent with prompts even when no page tool has been approved.</p>
 
     <h2>Local storage and retention</h2>
-    <p>Firefox stores the visible conversation, tool-call details, and selected model and effort locally so the sidebar can restore them. The helper stores each conversation's Claude session ID and working directory under <code>~/.local/share/claude-firefox-sidebar/conversations/</code> on Linux. Claude Code also maintains its own session history. These local records are not encrypted by the extension.</p>
+    <p>Firefox stores the visible conversation, tool-call details, and selected model and effort locally so the sidebar can restore them. The helper stores each conversation's Claude session ID and working directory under <code>~/.local/share/firefox-tab-autopilot/conversations/</code> on Linux. Claude Code also maintains its own session history. These local records are not encrypted by the extension.</p>
     <p><strong>New chat</strong> clears the current window's displayed conversation and, after saving the new state, asks the helper to remove the previous working directory. Other windows have separate conversations. The native helper uninstaller removes the helper registration and installed helper files; it does not erase saved workspaces or Claude Code's session history. Removing the Firefox add-on normally removes its Firefox extension storage. You can separately delete the helper's conversation directory and manage Claude Code's saved history using its own tools; doing so may prevent conversations from resuming.</p>
 
     <h2>Claude Code and third-party services</h2>

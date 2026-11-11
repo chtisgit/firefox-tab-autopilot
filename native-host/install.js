@@ -15,27 +15,25 @@ function shellQuote(value) {
 function install() {
   if (process.platform !== "linux") throw new Error("This installer currently supports Linux only.");
   const hostDir = path.join(os.homedir(), ".mozilla", "native-messaging-hosts");
-  const manifestPath = path.join(hostDir, "claude_firefox_helper.json");
-  const installDir = path.join(os.homedir(), ".config", "claude-firefox-sidebar");
+  const manifestPath = path.join(hostDir, "tab_autopilot_helper.json");
+  const installDir = path.join(os.homedir(), ".config", "firefox-tab-autopilot");
   const launcherPath = path.join(installDir, "launch-helper.sh");
-  const helperPath = path.join(installDir, "claude-firefox-helper.js");
+  const helperPath = path.join(installDir, "tab-autopilot-helper.js");
   const markerPath = path.join(installDir, "install-manifest.json");
-  const files = ["claude-firefox-helper.js", "browser-mcp.js", "uninstall.js", "launch-helper.sh"];
-  const legacyLauncher = path.join(__dirname, "launch-helper.sh");
-  const oldHelperPath = path.join(__dirname, "claude_firefox_helper.py");
+  const files = ["tab-autopilot-helper.js", "browser-mcp.js", "uninstall.js", "launch-helper.sh"];
   const manifest = {
-    name: "claude_firefox_helper",
-    description: "Local helper for the Claude Firefox sidebar",
+    name: "tab_autopilot_helper",
+    description: "Local helper for Tab Autopilot",
     path: launcherPath,
     type: "stdio",
-    allowed_extensions: ["claude-firefox-port@local.invalid"],
+    allowed_extensions: ["tab-autopilot@local.invalid"],
   };
   let registrationStat;
   try { registrationStat = fs.lstatSync(manifestPath); } catch (error) { if (error.code !== "ENOENT") throw error; }
   if (registrationStat) {
     if (!registrationStat.isFile()) throw new Error(`Registration is not a regular file: ${manifestPath}`);
     const current = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    const knownPath = current.path === launcherPath || current.path === legacyLauncher || current.path === oldHelperPath;
+    const knownPath = current.path === launcherPath;
     if (current.name !== manifest.name || current.type !== manifest.type || !knownPath ||
         JSON.stringify(current.allowed_extensions) !== JSON.stringify(manifest.allowed_extensions)) {
       throw new Error(`A different helper is already registered at ${manifestPath}; leave it intact and resolve the conflict manually.`);
@@ -75,7 +73,7 @@ function install() {
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
   console.log(`Registered Firefox native helper: ${manifestPath}`);
   console.log(`Installed helper: ${installDir}`);
-  console.log(`Node executable: ${process.execPath}`);
+  console.log(`JavaScript runtime: ${process.execPath}`);
 }
 
 try {

@@ -1,5 +1,5 @@
 {
-  "name": "ai-automation-sidebar",
+  "name": "tab-autopilot",
   "private": true,
   "scripts": {
     "purge:css": "node scripts/purge-css.js"

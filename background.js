@@ -12,7 +12,7 @@ browser.commands.onCommand.addListener((command) => {
 
 // Give each sidebar its own native connection, and close it with the sidebar.
 browser.runtime.onConnect.addListener((sidebar) => {
-  if (sidebar.name !== "claude-helper" ||
+  if (sidebar.name !== "tab-autopilot-helper" ||
       sidebar.sender?.id !== browser.runtime.id ||
       !sidebar.sender?.url?.startsWith(browser.runtime.getURL("sidepanel.html"))) {
     sidebar.disconnect();
@@ -21,7 +21,7 @@ browser.runtime.onConnect.addListener((sidebar) => {
 
   let native;
   try {
-    native = browser.runtime.connectNative("claude_firefox_helper");
+    native = browser.runtime.connectNative("tab_autopilot_helper");
   } catch (error) {
     sidebar.postMessage({ type: "disconnected", error: String(error) });
     return;

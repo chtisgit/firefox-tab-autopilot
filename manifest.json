@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "AI Automation Sidebar powered by Claude Code",
+  "name": "Tab Autopilot",
   "version": "1.0.102",
   "description": "Chat with Claude in Firefox and automate web pages with a local Claude Code helper.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "claude-firefox-port@local.invalid",
+      "id": "tab-autopilot@local.invalid",
       "strict_min_version": "153.0",
       "data_collection_permissions": {
         "required": ["personalCommunications", "browsingActivity", "websiteContent"]
@@ -18,17 +18,17 @@
     ]
   },
   "action": {
-    "default_title": "Open Claude",
+    "default_title": "Open Tab Autopilot",
     "default_icon": "icon-128.png"
   },
   "sidebar_action": {
-    "default_title": "Claude",
+    "default_title": "Tab Autopilot",
     "default_panel": "sidepanel.html",
     "default_icon": "icon-128.png"
   },
   "commands": {
     "toggle-side-panel": {
-      "description": "Toggle Claude sidebar",
+      "description": "Toggle Tab Autopilot sidebar",
       "suggested_key": {
         "default": "Ctrl+E",
         "mac": "Command+E"

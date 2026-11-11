@@ -1,10 +1,10 @@
-# AI Automation Sidebar powered by Claude Code
+# Tab Autopilot
 
 ### Bring Claude into the browser. Give it a view of the page. Stay in control.
 
-AI Automation Sidebar brings a Claude Code conversation alongside the page you're browsing. Ask questions, explore a page, and let Claude run JavaScript when a task calls for it—all from a Firefox sidebar connected to your local Claude CLI.
+Tab Autopilot brings a Claude Code conversation alongside the page you're browsing. Ask questions, explore a page, and let Claude run JavaScript when a task calls for it—all from a Firefox sidebar connected to your local Claude CLI.
 
-The extension uses your existing Claude Code sign-in through a small Node.js helper. Its browser tools ask for your approval by default, and each tool call leaves a record in the chat.
+The extension uses your existing Claude Code sign-in through a small JavaScript helper running on Node.js or Bun. Its browser tools ask for your approval by default, and each tool call leaves a record in the chat.
 
 ---
 
@@ -22,28 +22,34 @@ The extension uses your existing Claude Code sign-in through a small Node.js hel
 ### Prerequisites
 
 - **Firefox 153 or later.** Running page scripts also requires Firefox's optional user-scripts permission.
-- **Node.js** and an installed, signed-in **Claude Code CLI**.
-- **Python 3 and npm** to build the extension ZIP.
+- **Node.js or Bun** for the helper, and an installed, signed-in **Claude Code CLI**.
+- **Python 3, Node.js and npm** to build the extension ZIP.
 - **Linux** for the included native helper installer.
 
 ### 1. Register the helper and build the extension
 
-From the project directory, run:
+From the project directory, register the helper using either Node.js or Bun:
 
 ```sh
 node native-host/install.js
+# Or: bun native-host/install.js
+```
+
+Then build the extension:
+
+```sh
 npm ci
 python3 build-firefox-zip.py
 ```
 
-This copies the helper into `~/.config/claude-firefox-sidebar`, registers it with Firefox, and creates `claude-firefox-test.zip`. The installed helper does not depend on the checkout.
+This copies the helper into `~/.config/firefox-tab-autopilot`, registers it with Firefox, and creates `tab-autopilot-test.zip`. The installed helper does not depend on the checkout.
 
 ### 2. Load it in Firefox
 
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Choose **Load Temporary Add-on**.
-3. Select `claude-firefox-test.zip` or the project's `manifest.json`.
-4. Open the Claude sidebar and look for **Helper connected**.
+3. Select `tab-autopilot-test.zip` or the project's `manifest.json`.
+4. Open the Tab Autopilot sidebar and look for **Helper connected**.
 
 Temporary add-ons need to be loaded again after Firefox exits. If the sidebar was open before the helper was registered, use **Try again**.
 
@@ -60,7 +66,7 @@ See the [privacy notice](privacy.html) for what the extension sends and stores, 
 ## Behind the sidebar
 
 ```text
-Firefox sidebar  ── native messaging ──>  Node.js helper  ── stdin ──>  Claude Code
+Firefox sidebar  ── native messaging ──>  JavaScript helper  ── stdin ──>  Claude Code
        ▲                                      │                              │
        └────────── responses and browser tool calls ◀────────────────────────┘
                                               │
@@ -69,20 +75,22 @@ Firefox sidebar  ── native messaging ──>  Node.js helper  ── stdin �
 
 The helper streams Claude's replies to Firefox and resumes the CLI session for subsequent messages. Claude Code's built-in tools are disabled; the private MCP bridge exposes the page overview and script tools. Prompts are sent over standard input, with a 16 MiB UTF-8 limit; Claude's own context limits may be lower.
 
-Firefox stores the visible transcript and tool-call details locally, associated with the window. Firefox's window session restoration can restore this association when a closed window is restored; a newly created window starts its own conversation. Claude Code maintains its own session history, so the helper sends only new prompts when resuming. Each conversation has a private working directory under `~/.local/share/claude-firefox-sidebar/conversations/` that survives helper shutdown and is removed when a new chat replaces it. If the sidebar closes during a response, the interrupted turn is marked in the restored chat. Firefox storage and Claude's session history can contain page data and are not encrypted by this extension.
+Firefox stores the visible transcript and tool-call details locally, associated with the window. Firefox's window session restoration can restore this association when a closed window is restored; a newly created window starts its own conversation. Claude Code maintains its own session history, so the helper sends only new prompts when resuming. Each conversation has a private working directory under `~/.local/share/firefox-tab-autopilot/conversations/` that survives helper shutdown and is removed when a new chat replaces it. If the sidebar closes during a response, the interrupted turn is marked in the restored chat. Firefox storage and Claude's session history can contain page data and are not encrypted by this extension.
 
 ### The generated launcher
 
-`~/.config/claude-firefox-sidebar/launch-helper.sh` is generated by `node native-host/install.js` alongside installed copies of the helper, MCP bridge, and uninstaller. It contains machine-specific absolute paths. The installer makes it executable and registers it with Firefox. Its contents look like this, with the actual paths substituted:
+`~/.config/firefox-tab-autopilot/launch-helper.sh` is generated by the installer alongside installed copies of the helper, MCP bridge, and uninstaller. It contains machine-specific absolute paths. The installer makes it executable and registers it with Firefox. Its contents look like this, with the actual paths substituted:
 
 ```sh
 #!/bin/sh
-exec '/absolute/path/to/node' '/home/example/.config/claude-firefox-sidebar/claude-firefox-helper.js' "$@"
+exec '/absolute/path/to/node-or-bun' '/home/example/.config/firefox-tab-autopilot/tab-autopilot-helper.js' "$@"
 ```
 
-The absolute Node.js path lets Firefox start the helper even when Node was installed with NVM and is not on Firefox's `PATH`. Re-run the installer if the Node.js path changes or to install an updated helper. Existing registrations from the same checkout's earlier installer are migrated.
+The launcher records the absolute path of whichever runtime ran the installer, so Firefox can start the helper even when that runtime is not on Firefox's `PATH`. Re-run the installer if the runtime path changes, to switch between Node.js and Bun, or to install an updated helper.
 
-To remove the native host registration and installed helper files, run `node ~/.config/claude-firefox-sidebar/uninstall.js`. It leaves Claude Code and the Firefox add-on installed.
+The rename uses a new Firefox add-on ID and native host. Previous sidebar storage and conversations are not transferred; the old installation and conversation files remain in their original locations. If you no longer need the old helper, its installed uninstaller can remove it: `node ~/.config/claude-firefox-sidebar/uninstall.js`.
+
+To remove the native host registration and installed helper files, run `node ~/.config/firefox-tab-autopilot/uninstall.js` or `bun ~/.config/firefox-tab-autopilot/uninstall.js`. It leaves Claude Code and the Firefox add-on installed.
 
 For registration details, troubleshooting, and uninstall instructions, see the [native helper README](native-host/README.md).
 
@@ -93,7 +101,7 @@ For registration details, troubleshooting, and uninstall instructions, see the [
 | `sidepanel.html`, `sidebar.js`, `sidebar.css` | Sidebar interface, chat, approvals, and browser tool handling |
 | `page-overview.js` | Page outline injected into the selected tab |
 | `background.js` | Firefox background script and native messaging connection |
-| `native-host/` | Node.js helper, MCP bridge, and Linux installer |
+| `native-host/` | JavaScript helper, MCP bridge, and Linux installer |
 | `build-firefox-zip.py` | Builds the temporary Firefox add-on ZIP |
 | `vendor/` | Bundled markdown-it and DOMPurify browser builds and licenses |
 | `PLAN.md` | Project history and development notes |

@@ -168,7 +168,7 @@ function connect() {
   detail.textContent = "";
   reconnect.hidden = true;
 
-  const port = browser.runtime.connect({ name: "claude-helper" });
+  const port = browser.runtime.connect({ name: "tab-autopilot-helper" });
   connection = port;
   const fail = (reason) => {
     if (connection !== port) return;
@@ -539,10 +539,10 @@ reconnect.addEventListener("click", connect);
 async function initializeConversation() {
   try {
     const currentWindow = await browser.windows.getCurrent();
-    let windowKey = await browser.sessions.getWindowValue(currentWindow.id, "claude-conversation-key");
+    let windowKey = await browser.sessions.getWindowValue(currentWindow.id, "tab-autopilot-conversation-key");
     if (typeof windowKey !== "string" || !/^[0-9a-f-]{36}$/i.test(windowKey)) {
       windowKey = crypto.randomUUID();
-      await browser.sessions.setWindowValue(currentWindow.id, "claude-conversation-key", windowKey);
+      await browser.sessions.setWindowValue(currentWindow.id, "tab-autopilot-conversation-key", windowKey);
     }
     conversationKey = `conversation:${windowKey}`;
     const stored = (await browser.storage.local.get(conversationKey))[conversationKey];

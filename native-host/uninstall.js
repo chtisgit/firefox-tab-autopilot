@@ -9,18 +9,18 @@ const { createHash } = require("node:crypto");
 // Remove only the registered host and unmodified files from our installation.
 function uninstall() {
   if (process.platform !== "linux") throw new Error("This uninstaller currently supports Linux only.");
-  const manifestPath = path.join(os.homedir(), ".mozilla", "native-messaging-hosts", "claude_firefox_helper.json");
-  const installDir = path.join(os.homedir(), ".config", "claude-firefox-sidebar");
+  const manifestPath = path.join(os.homedir(), ".mozilla", "native-messaging-hosts", "tab_autopilot_helper.json");
+  const installDir = path.join(os.homedir(), ".config", "firefox-tab-autopilot");
   const launcherPath = path.join(installDir, "launch-helper.sh");
   const markerPath = path.join(installDir, "install-manifest.json");
-  const files = ["claude-firefox-helper.js", "browser-mcp.js", "uninstall.js", "launch-helper.sh"];
+  const files = ["tab-autopilot-helper.js", "browser-mcp.js", "uninstall.js", "launch-helper.sh"];
   const statIfPresent = (name) => { try { return fs.lstatSync(name); } catch (error) { if (error.code === "ENOENT") return null; throw error; } };
   const manifestStat = statIfPresent(manifestPath);
   if (manifestStat) {
     if (!manifestStat.isFile()) throw new Error(`Registration is not a regular file: ${manifestPath}`);
     const current = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    if (current.name !== "claude_firefox_helper" || current.type !== "stdio" || current.path !== launcherPath ||
-        JSON.stringify(current.allowed_extensions) !== JSON.stringify(["claude-firefox-port@local.invalid"])) {
+    if (current.name !== "tab_autopilot_helper" || current.type !== "stdio" || current.path !== launcherPath ||
+        JSON.stringify(current.allowed_extensions) !== JSON.stringify(["tab-autopilot@local.invalid"])) {
       throw new Error(`A different helper is registered at ${manifestPath}; leave it intact and resolve the conflict manually.`);
     }
   }

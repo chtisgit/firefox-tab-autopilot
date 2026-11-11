@@ -26,9 +26,9 @@ let workingDirectory = null;
 let conversationId = null;
 let lockPath = null;
 const lockToken = randomBytes(24).toString("hex");
-const conversationRoot = path.join(os.homedir(), ".local", "share", "claude-firefox-sidebar", "conversations");
+const conversationRoot = path.join(os.homedir(), ".local", "share", "firefox-tab-autopilot", "conversations");
 // Keep bridge files separate so Claude's working directory starts empty.
-const bridgeDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "claude-firefox-bridge-"));
+const bridgeDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "tab-autopilot-bridge-"));
 const socketPath = path.join(bridgeDirectory, "mcp.sock");
 const token = randomBytes(32).toString("hex");
 const toolRequests = new Map();
@@ -66,7 +66,7 @@ const bridgeReady = new Promise((resolve, reject) => {
 const mcpConfigPath = path.join(bridgeDirectory, "mcp.json");
 fs.writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { firefox: {
   command: process.execPath, args: [path.join(__dirname, "browser-mcp.js")],
-  env: { CLAUDE_FIREFOX_SOCKET: socketPath, CLAUDE_FIREFOX_TOKEN: token },
+  env: { TAB_AUTOPILOT_SOCKET: socketPath, TAB_AUTOPILOT_TOKEN: token },
 } } }), { mode: 0o600 });
 
 // Write a native-messaging JSON frame without mixing diagnostic output into stdout.
@@ -80,7 +80,7 @@ function writeMessage(message) {
 
 // Prefer the standard Claude Code install location, then the inherited PATH.
 function claudeCommand() {
-  if (process.env.CLAUDE_FIREFOX_CLI) return process.env.CLAUDE_FIREFOX_CLI;
+  if (process.env.TAB_AUTOPILOT_CLI) return process.env.TAB_AUTOPILOT_CLI;
   const installed = path.join(os.homedir(), ".local", "bin", "claude");
   try { fs.accessSync(installed, fs.constants.X_OK); return installed; } catch { return "claude"; }
 }

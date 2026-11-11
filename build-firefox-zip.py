@@ -26,7 +26,7 @@ def main():
             if reference.startswith("/assets/"):
                 paths.append(Path(reference.lstrip("/")))
     paths = sorted(set(paths))
-    output = Path("claude-firefox-test.zip")
+    output = Path("tab-autopilot-test.zip")
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in paths:
             if not path.is_file():
