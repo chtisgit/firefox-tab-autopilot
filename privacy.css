@@ -3,3 +3,5 @@ h1, h2 { line-height: 1.25; }
 h2 { margin-top: 1.8em; font-size: 1.2em; }
 a { color: #a34e33; }
 code { overflow-wrap: anywhere; }
+summary { cursor: pointer; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85em; }

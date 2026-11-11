@@ -12,7 +12,7 @@
 6. Add meaningful tests for equal versions, old unversioned helpers, older/newer/malformed versions, failed or missing version files, retries, and independent windows. Verify that a mismatch never reaches `open_chat`. Test installation and uninstallation from both a fresh directory and an existing pre-version-file installation, then inspect the built ZIP and installed helper to confirm they carry the same version.
 7. Document the protocol bump rule and the recovery instructions in the developer and helper documentation. Keep Firefox's manifest version and the helper protocol version separate.
 
-## Attribution page
+## Attribution page — implemented; Firefox verification pending
 
 1. Inventory the resources actually distributed in the extension and their applicable notices. Start with Source Serif 4 (`assets/SourceSerif4.LICENSE`), markdown-it (`vendor/markdown-it.LICENSE`) and DOMPurify (`vendor/dompurify.LICENSE`); verify names, authors, versions, source links and license requirements against the bundled files and upstream notices. Include any other applicable assets or notices found during the inventory, and distinguish build-only dependencies from code shipped to users.
 2. Add an `attribution.html` page styled consistently with the privacy notice. Credit each applicable resource and provide accessible links to its source and complete locally bundled license text, preserving required copyright notices and any required NOTICE information. Avoid claiming a license or authorship that the inventory does not establish.

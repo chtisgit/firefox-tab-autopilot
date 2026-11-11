@@ -62,6 +62,7 @@ The sidebar shows the automation tab, initially chosen from the active tab when 
 Browser tools use the target tab's current HTTP or HTTPS page for each request and check that its URL has not changed between the request and execution. Firefox-restricted pages and site restrictions can prevent access. The first message in a conversation includes the target tab's ID, title, and URL for Claude; this information is included again after changing targets.
 
 See the [privacy notice](privacy.html) for what the extension sends and stores, and for how to remove local data.
+The [attributions page](attribution.html) credits third-party resources and includes their bundled license notices.
 
 ## Behind the sidebar
 

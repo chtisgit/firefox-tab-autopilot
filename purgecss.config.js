@@ -3,6 +3,8 @@ module.exports = {
   content: [
     "sidepanel.html",
     "privacy.html",
+    "attribution.html",
+    "attribution.js",
     "sidebar.js",
     "page-overview.js",
     // Markdown elements are created at runtime by the bundled renderer.
