@@ -20,7 +20,8 @@ function install() {
   const launcherPath = path.join(installDir, "launch-helper.sh");
   const helperPath = path.join(installDir, "tab-autopilot-helper.js");
   const markerPath = path.join(installDir, "install-manifest.json");
-  const files = ["tab-autopilot-helper.js", "browser-mcp.js", "uninstall.js", "launch-helper.sh"];
+  const legacyFiles = ["tab-autopilot-helper.js", "browser-mcp.js", "uninstall.js", "launch-helper.sh"];
+  const files = [...legacyFiles, "protocol-version.json"];
   const manifest = {
     name: "tab_autopilot_helper",
     description: "Local helper for Tab Autopilot",
@@ -49,7 +50,8 @@ function install() {
     if (markerStat) {
       if (!markerStat.isFile()) throw new Error(`Invalid installation manifest: ${markerPath}`);
       const previous = JSON.parse(fs.readFileSync(markerPath, "utf8"));
-      if (previous.version !== 1 || !previous.files || files.some((name) => !/^[a-f0-9]{64}$/.test(previous.files[name] || ""))) throw new Error(`Invalid installation manifest: ${markerPath}`);
+      if (previous.version !== 1 || !previous.files || legacyFiles.some((name) => !/^[a-f0-9]{64}$/.test(previous.files[name] || "")) ||
+          (previous.files["protocol-version.json"] !== undefined && !/^[a-f0-9]{64}$/.test(previous.files["protocol-version.json"]))) throw new Error(`Invalid installation manifest: ${markerPath}`);
       for (const name of files) {
         const target = path.join(installDir, name);
         const stat = statIfPresent(target);
@@ -60,7 +62,7 @@ function install() {
     }
   }
   const contents = {};
-  for (const name of files.slice(0, -1)) contents[name] = fs.readFileSync(path.join(__dirname, name));
+  for (const name of files.filter((name) => name !== "launch-helper.sh")) contents[name] = fs.readFileSync(path.join(__dirname, name));
   contents["launch-helper.sh"] = Buffer.from(`#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(helperPath)} "$@"\n`);
   fs.mkdirSync(installDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(hostDir, { recursive: true });

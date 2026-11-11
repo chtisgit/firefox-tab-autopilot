@@ -88,6 +88,10 @@ exec '/absolute/path/to/node-or-bun' '/home/example/.config/firefox-tab-autopilo
 
 The launcher records the absolute path of whichever runtime ran the installer, so Firefox can start the helper even when that runtime is not on Firefox's `PATH`. Re-run the installer if the runtime path changes, to switch between Node.js and Bun, or to install an updated helper.
 
+The extension and helper check their protocol versions when connecting. If they do not match, run the helper installer from the same release as the extension and retry; if the helper is newer, update the extension or install its matching helper. Existing conversations are preserved.
+
+The shared protocol version is recorded in `native-host/protocol-version.json` and is independent of the Firefox release version. Increment it whenever the protocol between the sidebar and native helper changes; package the matching extension and helper together. Claude Code's separate MCP protocol has its own compatibility requirements.
+
 The rename uses a new Firefox add-on ID and native host. Previous sidebar storage and conversations are not transferred; the old installation and conversation files remain in their original locations. If you no longer need the old helper, its installed uninstaller can remove it: `node ~/.config/claude-firefox-sidebar/uninstall.js`.
 
 To remove the native host registration and installed helper files, run `node ~/.config/firefox-tab-autopilot/uninstall.js` or `bun ~/.config/firefox-tab-autopilot/uninstall.js`. It leaves Claude Code and the Firefox add-on installed.

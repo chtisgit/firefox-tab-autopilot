@@ -16,6 +16,13 @@ const MODELS = new Set(["sonnet", "opus", "haiku"]);
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const littleEndian = os.endianness() === "LE";
 const decoder = new TextDecoder("utf-8", { fatal: true });
+// Read the installed protocol version rather than the current source checkout.
+let protocolVersion = null;
+try {
+  const version = JSON.parse(fs.readFileSync(path.join(__dirname, "protocol-version.json"), "utf8")).version;
+  if (Number.isSafeInteger(version) && version > 0) protocolVersion = version;
+} catch (error) { console.error(`Could not read helper protocol version: ${error.message}`); }
+let protocolCompatible = false;
 let pending = Buffer.alloc(0);
 let expectedLength = null;
 let active = null;
@@ -250,7 +257,11 @@ function handleMessage(message) {
     return writeMessage({ type: "error", error: "Unsupported message" });
   }
   if (message.type === "ping" && typeof message.id === "string") {
-    return writeMessage({ type: "pong", id: message.id });
+    protocolCompatible = protocolVersion !== null && message.protocolVersion === protocolVersion;
+    return writeMessage({ type: "pong", id: message.id, protocolVersion });
+  }
+  if (!protocolCompatible) {
+    return writeMessage({ type: message.type === "open_chat" ? "open_chat_error" : "error", id: message.id, error: "Incompatible sidebar and helper protocol versions. Install matching extension and helper versions." });
   }
   if (message.type === "open_chat") {
     try {

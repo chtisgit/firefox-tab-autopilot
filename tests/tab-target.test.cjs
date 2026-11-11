@@ -36,8 +36,8 @@ const tabValues = new Map();
 const storage = new Map();
 const activated = event(), updated = event(), removed = event(), detached = event();
 const sent = [];
-const portMessages = event();
-const port = { onMessage: portMessages, onDisconnect: event(), disconnect() {}, postMessage(message) { sent.push(message); } };
+let portMessages;
+let port;
 const clone = (tab) => ({ ...tab });
 const browser = {
   windows: { async getCurrent() { return { id: 8 }; } },
@@ -57,12 +57,17 @@ const browser = {
     async get(key) { return { [key]: storage.get(key) }; },
     async set(values) { for (const [key, value] of Object.entries(values)) storage.set(key, value); },
   } },
-  runtime: { connect() { return port; } },
+  runtime: { getURL(path) { return `moz-extension://test/${path}`; }, connect() {
+    portMessages = event();
+    port = { onMessage: portMessages, onDisconnect: event(), disconnect() {}, postMessage(message) { sent.push(message); } };
+    return port;
+  } },
 };
 const markdown = () => ({ renderer: { rules: {} }, utils: { escapeHtml: (s) => s }, render: (s) => s });
 let acceleratePageTimeout = false;
 const context = vm.createContext({
   browser, console, crypto: { randomUUID }, TextEncoder,
+  async fetch() { return { ok: true, async json() { return { version: 1 }; } }; },
   setTimeout(fn, delay) { return setTimeout(fn, acceleratePageTimeout && delay === 30000 ? 20 : delay); }, clearTimeout,
   document: { querySelector: get, createElement: element },
   window: { markdownit: markdown, DOMPurify: { sanitize: (s) => s } },
@@ -76,7 +81,7 @@ const value = (expression) => vm.runInContext(expression, context);
 (async () => {
   vm.runInContext(script, context);
   await flush();
-  portMessages.emit({ type: 'pong', id: 'sidebar-handshake' });
+  portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion: 1 });
   portMessages.emit({ type: 'open_chat_done', id: 'sidebar-open', resumed: false });
   await flush();
   assert.equal(value('targetTab'), null, 'opening the sidebar does not fix a target');
@@ -204,5 +209,37 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.equal(value('turn.tab.id'), 2, 'new conversation chooses its first prompt tab');
   portMessages.emit({ type: 'chat_done', id: value('turn.id') });
   await flush();
+  for (const reported of [undefined, null, 0, '1', 2]) {
+    value('connect()');
+    const openCount = sent.filter((message) => message.type === 'open_chat').length;
+    portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion: reported });
+    await flush();
+    assert.equal(sent.filter((message) => message.type === 'open_chat').length, openCount, 'incompatible helper must not open a chat');
+    assert.equal(get('#status').textContent, 'Incompatible local helper.');
+    assert.match(get('#detail').textContent, /protocol/i);
+    if (reported === 2) assert.match(get('#detail').textContent, /Update the extension/);
+    else assert.match(get('#detail').textContent, /installer/);
+  }
+  value('protocolVersion = 2; connect()');
+  const oldOpenCount = sent.filter((message) => message.type === 'open_chat').length;
+  portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion: 1 });
+  assert.equal(sent.filter((message) => message.type === 'open_chat').length, oldOpenCount);
+  assert.match(get('#detail').textContent, /installer/);
+  value('protocolVersion = 1');
+  value('connect()');
+  const openCount = sent.filter((message) => message.type === 'open_chat').length;
+  portMessages.emit({ type: 'pong', id: 'sidebar-handshake', protocolVersion: 1 });
+  assert.equal(sent.filter((message) => message.type === 'open_chat').length, openCount + 1, 'retry with matching helper opens a chat');
+  portMessages.emit({ type: 'open_chat_done', id: 'sidebar-open', resumed: true });
+  await flush();
+  context.fetch = async () => ({ ok: false });
+  const sentBefore = sent.length;
+  await value('initializeConversation()');
+  assert.equal(sent.length, sentBefore, 'missing bundled protocol version does not connect');
+  assert.equal(get('#status').textContent, 'Extension installation is invalid.');
+  context.fetch = async () => ({ ok: true, async json() { return { version: '1' }; } });
+  await value('initializeConversation()');
+  assert.equal(sent.length, sentBefore, 'invalid bundled protocol version does not connect');
+  assert.equal(get('#status').textContent, 'Extension installation is invalid.');
   console.log('Target selection, confirmation, turn binding, restoration and closure passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

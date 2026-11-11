@@ -13,7 +13,8 @@ function uninstall() {
   const installDir = path.join(os.homedir(), ".config", "firefox-tab-autopilot");
   const launcherPath = path.join(installDir, "launch-helper.sh");
   const markerPath = path.join(installDir, "install-manifest.json");
-  const files = ["tab-autopilot-helper.js", "browser-mcp.js", "uninstall.js", "launch-helper.sh"];
+  const legacyFiles = ["tab-autopilot-helper.js", "browser-mcp.js", "uninstall.js", "launch-helper.sh"];
+  const files = [...legacyFiles, "protocol-version.json"];
   const statIfPresent = (name) => { try { return fs.lstatSync(name); } catch (error) { if (error.code === "ENOENT") return null; throw error; } };
   const manifestStat = statIfPresent(manifestPath);
   if (manifestStat) {
@@ -31,9 +32,11 @@ function uninstall() {
   if (markerStat) {
     if (!markerStat.isFile()) throw new Error(`Invalid installation manifest: ${markerPath}`);
     const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
-    if (marker.version !== 1 || !marker.files || files.some((name) => !/^[a-f0-9]{64}$/.test(marker.files[name] || ""))) throw new Error(`Invalid installation manifest: ${markerPath}`);
+    if (marker.version !== 1 || !marker.files || legacyFiles.some((name) => !/^[a-f0-9]{64}$/.test(marker.files[name] || "")) ||
+        (marker.files["protocol-version.json"] !== undefined && !/^[a-f0-9]{64}$/.test(marker.files["protocol-version.json"]))) throw new Error(`Invalid installation manifest: ${markerPath}`);
     // Check every file before removing anything, so modified files are preserved.
     for (const name of files) {
+      if (marker.files[name] === undefined) continue;
       const target = path.join(installDir, name);
       const stat = statIfPresent(target);
       if (!stat) continue;

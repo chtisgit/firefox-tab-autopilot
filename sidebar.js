@@ -64,6 +64,7 @@ let saveQueue = Promise.resolve();
 let saveTimer;
 let storageFailed = false;
 let pendingConversationId = null;
+let protocolVersion;
 let sidebarWindowId;
 let targetTab = null;
 let activeTab = null;
@@ -299,9 +300,12 @@ function connect() {
 
   const port = browser.runtime.connect({ name: "tab-autopilot-helper" });
   connection = port;
-  const fail = (reason) => {
+  let protocolVerified = false;
+  const fail = (reason, title = "Could not connect to the local helper.") => {
     if (connection !== port) return;
     clearTimeout(handshakeTimer);
+    connection = null;
+    try { port.disconnect(); } catch (_) {}
     if (turn) {
       approval.hidden = true;
       stopToolCountdown();
@@ -322,15 +326,25 @@ function connect() {
     connectionIndicator.hidden = true;
     newChat.hidden = true;
     updateComposer();
-    status.textContent = "Could not connect to the local helper.";
+    status.textContent = title;
     detail.textContent = reason || "Install the helper, then try again.";
     reconnect.hidden = false;
   };
   port.onMessage.addListener((event) => {
     if (connection !== port) return;
     if (event?.type === "pong" && event.id === "sidebar-handshake") {
+      const reported = event.protocolVersion;
+      if (!Number.isSafeInteger(reported) || reported <= 0 || reported !== protocolVersion) {
+        const description = Number.isSafeInteger(reported) && reported > 0 ? String(reported) : "missing or invalid";
+        const advice = Number.isSafeInteger(reported) && reported > protocolVersion ?
+          "Update the extension or install the helper from the matching extension release." :
+          "Run the Node.js or Bun installer from the matching extension release, then try again.";
+        return fail(`Extension protocol: ${protocolVersion}; helper protocol: ${description}. ${advice}`, "Incompatible local helper.");
+      }
+      protocolVerified = true;
       port.postMessage({ type: "open_chat", id: "sidebar-open", conversationId, create: !workspaceReady });
     } else if (event?.type === "open_chat_done" && event.id === "sidebar-open") {
+      if (!protocolVerified) return fail("The helper did not complete protocol negotiation.", "Incompatible local helper.");
       if (hasClaudeSession && !event.resumed) return fail("The saved Claude session is missing. The conversation cannot be resumed.");
       hasClaudeSession = !!event.resumed;
       workspaceReady = true;
@@ -432,7 +446,7 @@ function connect() {
   });
   port.onDisconnect.addListener(() => fail(port.error?.message || "Connection closed. Try again."));
   handshakeTimer = setTimeout(() => fail("The helper did not respond. Check its installation and try again."), 5000);
-  port.postMessage({ type: "ping", id: "sidebar-handshake" });
+  port.postMessage({ type: "ping", id: "sidebar-handshake", protocolVersion });
 }
 
 // Update the displayed deadline locally; the helper sends only its expiry time.
@@ -763,6 +777,19 @@ reconnect.addEventListener("click", connect);
 
 // Restore the conversation assigned to this Firefox window, or create a new one.
 async function initializeConversation() {
+  try {
+    // The bundled version belongs to this extension, not to the installed helper.
+    const response = await fetch(browser.runtime.getURL("native-host/protocol-version.json"));
+    if (!response.ok) throw new Error("Version file is missing.");
+    const versionData = await response.json();
+    if (!Number.isSafeInteger(versionData?.version) || versionData.version <= 0) throw new Error("Version file is invalid.");
+    protocolVersion = versionData.version;
+  } catch (error) {
+    status.textContent = "Extension installation is invalid.";
+    detail.textContent = `Could not read the extension protocol version. Reinstall the extension from a complete release package. ${error.message || error}`;
+    reconnect.hidden = true;
+    return;
+  }
   try {
     const currentWindow = await browser.windows.getCurrent();
     sidebarWindowId = currentWindow.id;
