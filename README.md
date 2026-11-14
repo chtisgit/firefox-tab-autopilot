@@ -24,7 +24,7 @@ The extension uses your existing Claude Code sign-in through a small JavaScript 
 - **Firefox 153 or later.** Running page scripts also requires Firefox's optional user-scripts permission.
 - **Node.js or Bun** for the helper, and an installed, signed-in **Claude Code CLI**.
 - **Python 3, Node.js and npm** to build the extension ZIP.
-- **Linux** for the included native helper installer.
+- **Linux** for the standard native helper installer. Experimental Windows installer sources are in `installer/windows/`.
 
 ### 1. Register the helper and build the extension
 
@@ -113,6 +113,7 @@ For registration details, troubleshooting, and uninstall instructions, see the [
 | `build-firefox-zip.py` | Builds the temporary Firefox add-on ZIP |
 | `vendor/` | Bundled markdown-it and DOMPurify browser builds and licenses |
 | `PLAN.md` | Project history and development notes |
+| `installer/windows/` | Experimental Windows installer and test-bundle sources |
 
 ### CSS purging
 

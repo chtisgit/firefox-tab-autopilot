@@ -1,3 +1,6 @@
 node_modules/
 build/
 /native-host/launch-helper.sh
+/installer/windows/__pycache__/
+/installer/windows/tab-autopilot-windows-test.zip
+/WINDOWS.md

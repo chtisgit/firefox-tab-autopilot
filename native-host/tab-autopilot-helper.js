@@ -93,8 +93,9 @@ function writeMessage(message) {
 // Prefer the standard Claude Code install location, then the inherited PATH.
 function claudeCommand() {
   if (process.env.TAB_AUTOPILOT_CLI) return process.env.TAB_AUTOPILOT_CLI;
-  const installed = path.join(os.homedir(), ".local", "bin", "claude");
-  try { fs.accessSync(installed, fs.constants.X_OK); return installed; } catch { return "claude"; }
+  const name = process.platform === "win32" ? "claude.exe" : "claude";
+  const installed = path.join(os.homedir(), ".local", "bin", name);
+  try { fs.accessSync(installed, fs.constants.X_OK); return installed; } catch { return name; }
 }
 
 // Open a private per-window workspace and keep concurrent helpers from sharing it.
