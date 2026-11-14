@@ -39,8 +39,10 @@ Then build the extension:
 
 ```sh
 npm ci
-python3 build-firefox-zip.py
+./build.sh
 ```
+
+`npm ci` installs the build dependencies; after that, run `./build.sh` again whenever you need a new ZIP.
 
 This copies the helper into `~/.config/firefox-tab-autopilot`, registers it with Firefox, and creates `tab-autopilot-test.zip`. The installed helper does not depend on the checkout.
 
@@ -107,6 +109,7 @@ For registration details, troubleshooting, and uninstall instructions, see the [
 | `page-overview.js` | Page outline injected into the selected tab |
 | `background.js` | Firefox background script and native messaging connection |
 | `native-host/` | JavaScript helper, MCP bridge, and Linux installer |
+| `build.sh` | Runs the extension ZIP build from any working directory |
 | `build-firefox-zip.py` | Builds the temporary Firefox add-on ZIP |
 | `vendor/` | Bundled markdown-it and DOMPurify browser builds and licenses |
 | `PLAN.md` | Project history and development notes |
