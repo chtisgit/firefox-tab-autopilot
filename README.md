@@ -64,14 +64,14 @@ The [attributions page](attribution.html) credits third-party resources and incl
 ## Behind the sidebar
 
 ```text
-                          Native helper
-                     ┌────────────────────────┐
-Firefox sidebar ◄────► Main helper            ◄── stdin/stdout ──► Claude Code
-                     │      ↕                 │                       ▲
-                     │  private local socket  │                       │
-                     │      ↕                 │                       │
-                     │   MCP server           ◄─────── MCP ───────────┘
-                     └────────────────────────┘
+   Firefox                      Native helper
+┌───────────────┐         ┌────────────────────────┐
+│ Sidebar       ◄────────► Main helper            ◄── stdin/stdout ──► Claude Code
+└───────────────┘         │      ↕                 │                       ▲
+                          │  private local socket  │                       │
+                          │      ↕                 │                       │
+                          │   MCP server           ◄─────── MCP ───────────┘
+                          └────────────────────────┘
 ```
 
 The helper streams Claude's replies to Firefox and resumes the CLI session for subsequent messages. Claude Code's built-in tools are disabled; the private MCP bridge exposes page overview, script execution, navigation and screenshot tools. Prompts are sent over standard input, with a 16 MiB UTF-8 limit; Claude's own context limits may be lower.
