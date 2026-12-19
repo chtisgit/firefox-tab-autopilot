@@ -3,6 +3,8 @@
 import json
 import os
 import shutil
+import select
+import time
 import struct
 import subprocess
 import tempfile
@@ -40,9 +42,17 @@ def write(process, message):
     process.stdin.flush()
 
 def read(process):
-    header = process.stdout.read(4)
-    assert len(header) == 4, process.stderr.read().decode()
-    return json.loads(process.stdout.read(struct.unpack("=I", header)[0]))
+    deadline = time.monotonic() + 20
+    def exact(size):
+        chunks = bytearray()
+        while len(chunks) < size:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0 and select.select([process.stdout], [], [], remaining)[0], "Timed out waiting for helper"
+            chunk = os.read(process.stdout.fileno(), size - len(chunks))
+            assert chunk, "Helper exited before returning a complete frame"
+            chunks.extend(chunk)
+        return chunks
+    return json.loads(exact(struct.unpack("=I", exact(4))[0]))
 
 def exercise(runtime, home, request, response):
     cli = home / "claude"
@@ -65,10 +75,14 @@ def exercise(runtime, home, request, response):
         assert tool["type"] == "tool_request" and tool["name"] == request["name"]
         assert tool["arguments"] == request["arguments"]
         write(process, {"type":"tool_response","id":"turn","requestId":tool["requestId"],**response})
-        result = read(process)
-        assert result["type"] == "chat_delta", result
-        assert read(process)["type"] == "chat_done"
-        return json.loads(result["text"])
+        chunks = []
+        while True:
+            result = read(process)
+            if result["type"] == "chat_done":
+                break
+            assert result["type"] == "chat_delta", result
+            chunks.append(result["text"])
+        return json.loads("".join(chunks))
     finally:
         process.stdin.close()
         try:
@@ -82,4 +96,10 @@ for runtime in filter(None, (shutil.which("node"), shutil.which("bun"))):
         response = '{"status":"complete","url":"https://example.com/","title":"Example"}'
         result = exercise(runtime, Path(directory), {"name":"navigate","arguments":{"action":"goto","url":"https://example.com/"}}, {"ok":True,"text":response})
         assert result == {"isError":False,"content":[{"type":"text","text":response}]}
-        print(f"{runtime}: navigation tool discovery, relay and MCP response passed")
+        # A payload larger than the text truncation limit reaches MCP unchanged with typed image content.
+        image = {"mimeType":"image/jpeg","data":"/9j/" + "A" * 80000,"width":100,"height":50}
+        result = exercise(runtime, Path(directory), {"name":"take_screenshot","arguments":{}}, {"ok":True,"text":"Screenshot","image":image})
+        assert result == {"isError":False,"content":[{"type":"text","text":"Screenshot"},{"type":"image","mimeType":"image/jpeg","data":image["data"]}]}
+        result = exercise(runtime, Path(directory), {"name":"take_screenshot","arguments":{}}, {"ok":True,"text":"Screenshot","image":{**image,"mimeType":"image/svg+xml"}})
+        assert result["isError"] and "Invalid browser tool response" in result["content"][0]["text"]
+        print(f"{runtime}: navigation and screenshot tool discovery, relay, validation and typed MCP responses passed")

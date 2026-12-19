@@ -50,6 +50,9 @@
   "optional_permissions": [
     "userScripts"
   ],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
   "host_permissions": [
     "http://*/*",
     "https://*/*"

@@ -52,7 +52,7 @@ const bridge = net.createServer((socket) => {
     let request;
     try { request = JSON.parse(buffer.slice(0, end)); } catch { return socket.destroy(); }
     if (request.token !== token || !active || typeof request.id !== "string" || request.id.length > 100 ||
-        !["page_overview", "execute_script", "navigate"].includes(request.name) || !request.arguments ||
+        !["page_overview", "execute_script", "navigate", "take_screenshot"].includes(request.name) || !request.arguments ||
         typeof request.arguments !== "object" || Array.isArray(request.arguments) || toolRequests.has(request.id)) {
       return socket.end(JSON.stringify({ ok: false, text: "Invalid or inactive browser tool request." }) + "\n");
     }
@@ -61,7 +61,7 @@ const bridge = net.createServer((socket) => {
     if (Buffer.byteLength(JSON.stringify(relay), "utf8") > MAX_MESSAGE_BYTES) {
       return socket.end(JSON.stringify({ ok: false, text: "Browser tool request is too large." }) + "\n");
     }
-    toolRequests.set(request.id, { socket, turnId: active.id });
+    toolRequests.set(request.id, { socket, turnId: active.id, name: request.name });
     socket.on("close", () => {
       if (!toolRequests.delete(request.id)) return;
       // Unblock the sidebar if the MCP client abandons or times out this request.
@@ -180,7 +180,7 @@ async function startChat(message) {
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--model", model, "--effort", effort, "--tools", "", "--no-chrome",
     "--strict-mcp-config", "--mcp-config", mcpConfigPath,
-    "--allowedTools", "mcp__firefox__page_overview,mcp__firefox__execute_script,mcp__firefox__navigate",
+    "--allowedTools", "mcp__firefox__page_overview,mcp__firefox__execute_script,mcp__firefox__navigate,mcp__firefox__take_screenshot",
     "--settings", '{"disableAllHooks":true}', "--disable-slash-commands"];
   if (sessionId) args.push("--resume", sessionId);
   const env = { ...process.env };
@@ -252,6 +252,13 @@ async function startChat(message) {
   });
 }
 
+function validImage(image) {
+  return image?.mimeType === "image/jpeg" && Number.isInteger(image.width) && image.width > 0 && image.width <= 1600 &&
+    Number.isInteger(image.height) && image.height > 0 && image.height <= 1600 &&
+    typeof image.data === "string" && image.data.length <= 900000 && image.data.length % 4 === 0 &&
+    /^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(image.data);
+}
+
 // Assemble an ordered, size-limited prompt before starting the CLI.
 function handleMessage(message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) {
@@ -302,10 +309,15 @@ function handleMessage(message) {
   }
   if (message.type === "tool_response") {
     const request = toolRequests.get(message.requestId);
-    if (request && active && request.turnId === active.id && message.id === active.id &&
-        typeof message.ok === "boolean" && typeof message.text === "string" && message.text.length <= 300000) {
+    if (request && active && request.turnId === active.id && message.id === active.id) {
       toolRequests.delete(message.requestId);
-      request.socket.end(JSON.stringify({ ok: message.ok, text: message.text }) + "\n");
+      const needsImage = request.name === "take_screenshot" && message.ok === true;
+      const valid = typeof message.ok === "boolean" && typeof message.text === "string" && message.text.length <= 300000 &&
+        (needsImage ? validImage(message.image) : message.image === undefined);
+      const response = valid ? { ok: message.ok, text: message.text, ...(needsImage ? { image: message.image } : {}) } :
+        { ok: false, text: "Invalid browser tool response." };
+      const payload = JSON.stringify(response) + "\n";
+      request.socket.end(Buffer.byteLength(payload) <= MAX_MESSAGE_BYTES ? payload : JSON.stringify({ ok: false, text: "Browser tool response is too large." }) + "\n");
     }
     return;
   }

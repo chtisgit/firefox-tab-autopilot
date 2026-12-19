@@ -21,7 +21,7 @@ function element() {
     addEventListener(name, fn) { this.listeners[name] = fn; },
     dispatch(name, arg = {}) { return this.listeners[name]?.(arg); },
     showModal() { this.open = true; }, close() { this.open = false; },
-    focus() {}, append() {}, replaceChildren() {}, remove() {}, querySelectorAll() { return []; },
+    removeAttribute(name) { delete this[name]; }, focus() {}, append() {}, replaceChildren() {}, remove() {}, querySelectorAll() { return []; },
   };
 }
 const elements = new Map();
@@ -48,8 +48,16 @@ const navigationCalls = [];
 const sent = [];
 let portMessages;
 let port;
+let captureGranted = false;
+let failImageStorage = false;
+let captureCount = 0;
+let captureResult = "data:image/jpeg;base64,/9j/AAAA";
 const clone = (tab) => ({ ...tab });
 const browser = {
+  permissions: {
+    async contains() { return captureGranted; },
+    async request() { captureGranted = true; return true; },
+  },
   webNavigation: navigationEvents,
   windows: { async getCurrent() { return { id: 8 }; } },
   sessions: {
@@ -64,12 +72,13 @@ const browser = {
     async get(id) { if (!tabs.has(id)) throw new Error('Tab closed'); return clone(tabs.get(id)); },
     async goBack(id) { navigationCalls.push({ id, action: "back" }); },
     async goForward(id) { navigationCalls.push({ id, action: "forward" }); },
+    async captureTab(id, options) { assert.equal(id, 2); captureCount++; return captureResult; },
     async reload(id) { navigationCalls.push({ id, action: "reload" }); },
     async update(id, options) { if (options?.url) { navigationCalls.push({ id, action: "goto", url: options.url }); return clone(tabs.get(id)); } for (const tab of tabs.values()) tab.active = tab.id === id; activated.emit({ windowId: 8, tabId: id }); return clone(tabs.get(id)); },
   },
   storage: { local: {
     async get(key) { return { [key]: storage.get(key) }; },
-    async set(values) { for (const [key, value] of Object.entries(values)) storage.set(key, value); },
+    async set(values) { if (failImageStorage && Object.values(values).some(state => state.history?.some(entry => entry.image))) throw new Error("Storage quota"); for (const [key, value] of Object.entries(values)) storage.set(key, value); },
   } },
   runtime: { getManifest() { return manifest; }, async getPlatformInfo() { return { os: platform }; }, getURL(path) { return `moz-extension://test/${path}`; }, connect() {
     portMessages = event();
@@ -81,6 +90,7 @@ const markdown = () => ({ renderer: { rules: {} }, utils: { escapeHtml: (s) => s
 let acceleratePageTimeout = false;
 const context = vm.createContext({
   browser, console, crypto: { randomUUID }, TextEncoder, URL,
+  Image: class { async decode() {} naturalWidth = 100; naturalHeight = 50; },
   async fetch() { return { ok: true, async json() { return { version: protocolVersion }; } }; },
   setTimeout(fn, delay) { return setTimeout(fn, acceleratePageTimeout && delay === 30000 ? 20 : delay); }, clearTimeout,
   document: { querySelector: get, createElement: element },
@@ -232,6 +242,64 @@ const value = (expression) => vm.runInContext(expression, context);
   get('#tool-allow').dispatch('click');
   await flush();
   assert.match(navResult('nav-stale').text, /page changed/i);
+  const screenshotRequest = async (id, args = {}) => {
+    portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: id, name: 'take_screenshot', arguments: args });
+    await flush();
+  };
+  browser.scripting = { async executeScript() { return [{result:{width:100,height:50,pixelRatio:2}}]; } };
+  get('#skip-approval').checked = true;
+  await screenshotRequest('shot-permission');
+  assert.equal(get('#tool-approval').hidden, false, 'optional all-sites permission requires a user gesture even with auto approval');
+  assert.match(get('#tool-description').textContent, /all sites/);
+  assert.equal(captureCount, 0);
+  get('#tool-allow').dispatch('click');
+  await flush();
+  const shot = navResult('shot-permission');
+  assert.equal(shot.ok, true);
+  assert.equal(shot.image.mimeType, 'image/jpeg');
+  assert.equal(shot.image.data, '/9j/AAAA');
+  assert.equal(value('history.at(-1).image.data'), '/9j/AAAA');
+  assert.equal(tabs.get(1).active, true);
+  // A large screenshot is compressed/retried rather than passed through the text limit.
+  const realCapture = browser.tabs.captureTab;
+  let attempts = 0;
+  browser.tabs.captureTab = async (id, options) => {
+    attempts++;
+    assert.equal(id, 2);
+    if (attempts === 1) return 'data:image/jpeg;base64,/9j/' + 'A'.repeat(900000);
+    assert.ok(options.quality < 85 && options.scale < 2);
+    return captureResult;
+  };
+  await screenshotRequest('shot-retry', { selector: '#heading' });
+  assert.equal(navResult('shot-retry').ok, true);
+  assert.equal(attempts, 2);
+  browser.tabs.captureTab = realCapture;
+  get('#skip-approval').checked = false;
+  await screenshotRequest('shot-deny');
+  get('#tool-deny').dispatch('click');
+  assert.equal(navResult('shot-deny').ok, false);
+  assert.equal(navResult('shot-deny').image, undefined);
+  get('#skip-approval').checked = true;
+  let completeCapture;
+  browser.tabs.captureTab = () => new Promise(resolve => { completeCapture = resolve; });
+  await screenshotRequest('shot-navigation');
+  updated.emit(2, {status:'loading'}, clone(tabs.get(2)));
+  await flush();
+  assert.match(navResult('shot-navigation').text, /navigated/);
+  completeCapture(captureResult);
+  await flush();
+  assert.equal(sent.filter(m => m.requestId === 'shot-navigation' && m.type === 'tool_response').length, 1);
+  browser.tabs.captureTab = realCapture;
+  failImageStorage = true;
+  await value('saveConversation()');
+  assert.equal(value('history.some(entry => entry.image)'), false, 'quota fallback preserves text and removes image previews');
+  assert.match(get('#storage-note').textContent, /Screenshot previews/);
+  failImageStorage = false;
+  await screenshotRequest('shot-restored');
+  await value('saveConversation()');
+  assert.ok([...storage.values()].some(state => state.history.some(entry => entry.image?.data === '/9j/AAAA')));
+  value('limitScreenshots(history, 0)');
+  assert.equal(value('history.some(entry => entry.image)'), false, 'budget eviction keeps tool metadata');
   get('#skip-approval').checked = false;
   portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-6', name: 'page_overview', arguments: {}, expiresAt: Date.now() + 100 });
   await flush();

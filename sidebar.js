@@ -44,6 +44,8 @@ const toolDetailsOperationLabel = document.querySelector("#tool-details-operatio
 const toolDetailsOperation = document.querySelector("#tool-details-operation");
 const toolDetailsOutcome = document.querySelector("#tool-details-outcome");
 const toolDetailsOutput = document.querySelector("#tool-details-output");
+const toolDetailsImage = document.querySelector("#tool-details-image");
+const toolDetailsImageNote = document.querySelector("#tool-details-image-note");
 let toolQueue = [];
 let currentTool = null;
 let toolPhase = null;
@@ -79,12 +81,55 @@ const TARGET_TAB_KEY = "tab-autopilot-tab-id";
 const MAX_PROMPT_BYTES = 16 * 1024 * 1024;
 const CHUNK_UNITS = 32 * 1024;
 const PAGE_TOOL_TIMEOUT_MS = 30000;
+const MAX_IMAGE_BASE64 = 900000;
+const MAX_SCREENSHOT_HISTORY = 4 * 1024 * 1024;
+const CAPTURE_PERMISSION = { origins: ["<all_urls>"] };
+
+function validImage(image) {
+  return image?.mimeType === "image/jpeg" && Number.isInteger(image.width) && image.width > 0 && image.width <= 1600 &&
+    Number.isInteger(image.height) && image.height > 0 && image.height <= 1600 &&
+    typeof image.data === "string" && image.data.length <= MAX_IMAGE_BASE64 && image.data.length % 4 === 0 &&
+    /^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(image.data);
+}
+
+// Keep the newest screenshots within a per-conversation storage budget.
+function limitScreenshots(entries, budget = MAX_SCREENSHOT_HISTORY) {
+  let total = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (!entry.image) continue;
+    if (!validImage(entry.image) || total + entry.image.data.length > budget) delete entry.image;
+    else total += entry.image.data.length;
+  }
+}
 
 // Serialize snapshots so an older asynchronous write cannot overwrite a newer one.
 function saveConversation() {
   clearTimeout(saveTimer);
   const state = JSON.parse(JSON.stringify({ version: 1, conversationId, workspaceReady, conversationStarted, hasClaudeSession, model: model.value, effort: effort.value, history, interrupted: !!turn }));
-  saveQueue = saveQueue.then(() => browser.storage.local.set({ [conversationKey]: state }));
+  saveQueue = saveQueue.catch(() => {}).then(async () => {
+    if (state.conversationId === conversationId) {
+      for (const [index, entry] of state.history.entries()) {
+        if (entry.image && !history[index]?.image) delete entry.image;
+      }
+    }
+    try {
+      await browser.storage.local.set({ [conversationKey]: state });
+    } catch (error) {
+      // If image retention hits a storage quota, preserve the text transcript.
+      if (!state.history.some((entry) => entry.image)) throw error;
+      limitScreenshots(state.history, 0);
+      await browser.storage.local.set({ [conversationKey]: state });
+      // Only remove images from the same conversation and entries already attempted.
+      if (state.conversationId === conversationId) {
+        for (const [index, entry] of state.history.entries()) {
+          if (entry.request?.name === "take_screenshot" && history[index]?.request?.name === "take_screenshot") delete history[index].image;
+        }
+      }
+      storageNote.textContent = "Screenshot previews could not be saved. The conversation was saved without them.";
+      storageNote.hidden = false;
+    }
+  });
   return saveQueue.catch((error) => {
     storageFailed = true;
     storageNote.textContent = `Could not save this conversation: ${error.message || error}`;
@@ -262,25 +307,44 @@ function addMessage(kind, text, saved = null) {
 }
 
 // Add a clickable record of a page operation and its outcome to the chat.
-function addToolEntry(request, ok, result, pageUrl, saved = null) {
+function addToolEntry(request, ok, result, pageUrl, saved = null, image = null) {
+  const isScreenshot = request.name === "take_screenshot";
   const isScript = request.name === "execute_script";
   const isNavigation = request.name === "navigate";
   const button = document.createElement("button");
-  if (!saved) { history.push({ kind: "tool", request: { name: request.name, arguments: request.arguments }, ok, result, pageUrl }); scheduleSave(); }
+  const record = saved || { kind: "tool", request: { name: request.name, arguments: request.arguments }, ok, result, pageUrl };
+  if (!saved) {
+    if (isScreenshot && ok && validImage(image)) record.image = image;
+    history.push(record);
+    limitScreenshots(history);
+    scheduleSave();
+  }
   button.type = "button";
   button.className = "tool-entry";
-  const label = isNavigation ? "navigated the page" : isScript ? "ran a script" : "viewed the page overview";
-  button.textContent = ok ? `🔧 Claude ${label}.` : `🔧 Claude's ${isNavigation ? "navigation" : isScript ? "script" : "page overview"} did not complete.`;
+  const label = isScreenshot ? "captured a screenshot" : isNavigation ? "navigated the page" : isScript ? "ran a script" : "viewed the page overview";
+  button.textContent = ok ? `🔧 Claude ${label}.` : `🔧 Claude's ${isScreenshot ? "screenshot" : isNavigation ? "navigation" : isScript ? "script" : "page overview"} did not complete.`;
   button.addEventListener("click", () => {
-    toolDetailsTitle.textContent = isNavigation ? "Navigation" : isScript ? "Script execution" : "Page overview";
+    toolDetailsTitle.textContent = isScreenshot ? "Screenshot" : isNavigation ? "Navigation" : isScript ? "Script execution" : "Page overview";
     toolDetailsUrl.textContent = pageUrl || "No page selected";
-    toolDetailsOperationLabel.textContent = isNavigation ? "Requested navigation" : isScript ? "Script" : "Overview scope";
+    toolDetailsOperationLabel.textContent = isScreenshot ? "Capture area" : isNavigation ? "Requested navigation" : isScript ? "Script" : "Overview scope";
     toolDetailsOperation.textContent = isNavigation ? navigationDescription(request.arguments) : isScript ? (request.arguments?.code || "No script provided") :
-      (request.arguments?.selector ? `CSS selector: ${request.arguments.selector}` : "Whole page");
+      (request.arguments?.selector ? `CSS selector: ${request.arguments.selector}` : isScreenshot ? "Visible viewport" : "Whole page");
     toolDetailsOutcome.textContent = ok ? "Completed" : "Not completed";
     // Format complete JSON for readability; truncated output and errors stay as sent.
     try { toolDetailsOutput.textContent = JSON.stringify(JSON.parse(result), null, 2); }
     catch (_) { toolDetailsOutput.textContent = result; }
+    toolDetailsImage.hidden = true;
+    toolDetailsImage.removeAttribute("src");
+    toolDetailsImageNote.hidden = true;
+    if (isScreenshot && ok) {
+      if (validImage(record.image)) {
+        toolDetailsImage.src = `data:image/jpeg;base64,${record.image.data}`;
+        toolDetailsImage.hidden = false;
+      } else {
+        toolDetailsImageNote.textContent = "This screenshot preview is no longer retained.";
+        toolDetailsImageNote.hidden = false;
+      }
+    }
     toolDetails.showModal();
   });
   messages.append(button);
@@ -499,7 +563,7 @@ function stopToolCountdown() {
 }
 
 // Return a tool outcome to the matching CLI turn; report failures explicitly.
-function answerTool(request, ok, text) {
+function answerTool(request, ok, text, image = null) {
   if (turn?.id === request.id && currentTool === request) {
     if (!turn.received && turn.output?.textContent === "Thinking…") {
       turn.output.remove();
@@ -508,9 +572,9 @@ function answerTool(request, ok, text) {
     }
     const value = String(text);
     const bounded = value.length > 60000 ? value.slice(0, 60000) + "\n[Output truncated by the extension.]" : value;
-    addToolEntry(request, ok, bounded, turn.tab?.url);
+    addToolEntry(request, ok, bounded, turn.tab?.url, null, image);
     turn.afterTool = true;
-    connection.postMessage({ type: "tool_response", id: request.id, requestId: request.requestId, ok, text: bounded });
+    connection.postMessage({ type: "tool_response", id: request.id, requestId: request.requestId, ok, text: bounded, ...(image ? { image } : {}) });
   }
 }
 
@@ -551,21 +615,27 @@ async function showNextTool() {
     turn.tab = { id: tab.id, url: tab.url };
     const args = request.arguments;
     if (!args || typeof args !== "object" || Array.isArray(args) ||
-        (request.name === "page_overview" && (Object.keys(args).some((key) => key !== "selector") || (args.selector !== undefined && (typeof args.selector !== "string" || args.selector.length > 2048)))) ||
+        (["page_overview", "take_screenshot"].includes(request.name) && (Object.keys(args).some((key) => key !== "selector") || (args.selector !== undefined && (typeof args.selector !== "string" || args.selector.length > 2048)))) ||
         (request.name === "execute_script" && (typeof args.code !== "string" || !args.code.trim() || args.code.length > 100000)) ||
-        !["page_overview", "execute_script", "navigate"].includes(request.name)) throw new Error("Invalid browser tool request.");
-    if (request.name === "navigate") {
-      navigationUrl(args);
+        !["page_overview", "execute_script", "navigate", "take_screenshot"].includes(request.name)) throw new Error("Invalid browser tool request.");
+    if (request.name === "navigate" || request.name === "take_screenshot") {
+      if (request.name === "navigate") navigationUrl(args);
       const frame = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
       if (currentTool !== request || turn?.id !== request.id) return;
-      if (!frame || frame.url !== tab.url) throw new Error("The page changed while preparing navigation.");
+      if (!frame || frame.url !== tab.url) throw new Error("The page changed while preparing the tool.");
       request.documentId = frame.documentId;
     }
-    if (skipApproval.checked) {
+    if (request.name === "take_screenshot") {
+      request.needsCapturePermission = !await browser.permissions.contains(CAPTURE_PERMISSION);
+      if (currentTool !== request || turn?.id !== request.id) return;
+    }
+    if (skipApproval.checked && !request.needsCapturePermission) {
       void executeTool(request, false);
       return;
     }
-    toolDescription.textContent = request.name === "navigate" ? `Claude wants to navigate. ${navigationDescription(args)}.` : request.name === "page_overview" ?
+    toolDescription.textContent = request.name === "take_screenshot" ?
+      `Claude wants to capture ${args.selector ? `the element matching ${args.selector}` : "the visible page"}. The image will be sent to Claude.${request.needsCapturePermission ? " Firefox requires optional access to all sites for tab capture." : ""}` :
+      request.name === "navigate" ? `Claude wants to navigate. ${navigationDescription(args)}.` : request.name === "page_overview" ?
       `Claude wants an overview of ${args.selector ? `the element matching ${args.selector}` : "the page"}.` :
       "Claude wants to run this JavaScript in the page. It can read and modify the page.";
     toolUrl.textContent = tab.url;
@@ -608,12 +678,12 @@ toolDeny.addEventListener("click", () => {
 });
 
 // Stop waiting when navigation replaces the page or a browser operation never completes.
-async function runPageOperation(tabId, operation) {
+async function runPageOperation(tabId, operation, timeoutMessage = "The page tool did not finish within 30 seconds. Its script may still be running in the page.") {
   let timer;
   let rejectWait;
   const interrupted = new Promise((resolve, reject) => {
     rejectWait = reject;
-    timer = setTimeout(() => reject(new Error("The page tool did not finish within 30 seconds. Its script may still be running in the page.")), PAGE_TOOL_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error(timeoutMessage)), PAGE_TOOL_TIMEOUT_MS);
   });
   const onUpdated = (id, change) => {
     if (id === tabId && (change.status === "loading" || change.url)) rejectWait(new Error("The page navigated before the tool returned. Its result is unavailable; inspect the current page before continuing."));
@@ -735,6 +805,70 @@ async function runNavigation(tab, request) {
   }
 }
 
+// Calculate the capture rectangle in the isolated page world, in page-relative CSS pixels.
+function screenshotGeometry(selector) {
+  const size = { width: window.innerWidth, height: window.innerHeight, pixelRatio: window.devicePixelRatio || 1 };
+  if (selector == null) return size;
+  let elements;
+  try { elements = document.querySelectorAll(selector); }
+  catch (_) { throw new Error("Invalid CSS selector for screenshot."); }
+  if (!elements.length) throw new Error("No element matches the screenshot selector.");
+  if (elements.length !== 1) throw new Error("The screenshot selector matches multiple elements.");
+  const style = getComputedStyle(elements[0]);
+  if (style.visibility !== "visible" || style.display === "none") throw new Error("The screenshot element is hidden.");
+  const rect = elements[0].getBoundingClientRect();
+  const x = Math.max(0, Math.floor(rect.left + window.scrollX));
+  const y = Math.max(0, Math.floor(rect.top + window.scrollY));
+  const right = Math.min(document.documentElement.scrollWidth, Math.ceil(rect.right + window.scrollX));
+  const bottom = Math.min(document.documentElement.scrollHeight, Math.ceil(rect.bottom + window.scrollY));
+  if (right <= x || bottom <= y) throw new Error("The screenshot element has no visible capture area.");
+  return { width: right - x, height: bottom - y, pixelRatio: size.pixelRatio, rect: { x, y, width: right - x, height: bottom - y } };
+}
+
+async function captureScreenshot(tab, request) {
+  const verifyPage = async () => {
+    const current = await browser.tabs.get(tab.id);
+    const frame = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
+    if (currentTool !== request || turn?.id !== request.id) throw new Error("Screenshot was cancelled.");
+    if (request.expiresAt && Date.now() >= request.expiresAt) throw new Error("Screenshot request expired.");
+    if (current.windowId !== sidebarWindowId || targetTab?.id !== tab.id || current.url !== tab.url ||
+        !frame || frame.url !== tab.url || (request.documentId && frame.documentId !== request.documentId)) {
+      throw new Error("The page changed before the screenshot completed.");
+    }
+  };
+  return runPageOperation(tab.id, async () => {
+    await verifyPage();
+    const [measurement] = await browser.scripting.executeScript({ target: { tabId: tab.id }, args: [request.arguments.selector ?? null], func: screenshotGeometry });
+    if (!measurement || measurement.error) throw new Error(String(measurement?.error || "Could not measure the screenshot area."));
+    const geometry = measurement.result;
+    if (!geometry || !Number.isFinite(geometry.width) || geometry.width <= 0 ||
+        !Number.isFinite(geometry.height) || geometry.height <= 0 ||
+        !Number.isFinite(geometry.pixelRatio) || geometry.pixelRatio <= 0) throw new Error("The screenshot area is invalid.");
+    let scale = Math.min(geometry.pixelRatio, 1600 / Math.max(geometry.width, geometry.height));
+    let quality = 85;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await verifyPage();
+      const options = { format: "jpeg", quality, scale, ...(geometry.rect ? { rect: geometry.rect } : {}) };
+      const dataUrl = await browser.tabs.captureTab(tab.id, options);
+      await verifyPage();
+      const prefix = "data:image/jpeg;base64,";
+      if (typeof dataUrl !== "string" || !dataUrl.startsWith(prefix)) throw new Error("Firefox did not return a JPEG screenshot.");
+      const data = dataUrl.slice(prefix.length);
+      if (data.length <= MAX_IMAGE_BASE64) {
+        const preview = new Image();
+        preview.src = dataUrl;
+        await preview.decode();
+        const image = { mimeType: "image/jpeg", data, width: preview.naturalWidth, height: preview.naturalHeight };
+        await verifyPage();
+        if (validImage(image)) return image;
+      }
+      scale *= 0.75;
+      quality = Math.max(40, quality - 10);
+    }
+    throw new Error("The screenshot could not fit within the image transfer limit.");
+  }, "The screenshot did not finish within 30 seconds.");
+}
+
 // Run a validated tool request and report its result to Claude.
 async function executeTool(request, mayRequestPermission) {
   if (!request || !turn?.tab || currentTool !== request) return;
@@ -743,6 +877,9 @@ async function executeTool(request, mayRequestPermission) {
   toolPhase = "Running page tool…";
   updateComposer();
   try {
+    if (request.name === "take_screenshot" && request.needsCapturePermission) {
+      if (!mayRequestPermission || !await browser.permissions.request(CAPTURE_PERMISSION)) throw new Error("Firefox screenshot permission was not granted.");
+    }
     if (request.name === "execute_script") {
       // Firefox exposes this optional API only after the user has granted it.
       if (!browser.userScripts?.execute) {
@@ -757,6 +894,11 @@ async function executeTool(request, mayRequestPermission) {
     if (currentTool !== request || turn?.id !== request.id) return;
     if (current.windowId !== sidebarWindowId || targetTab?.id !== tab.id || current.url !== tab.url) throw new Error("The selected tab navigated or moved before the operation was approved.");
     if (request.expiresAt && Date.now() >= request.expiresAt) throw new Error("The tool request expired.");
+    if (request.name === "take_screenshot") {
+      const image = await captureScreenshot(tab, request);
+      answerTool(request, true, JSON.stringify({ width: image.width, height: image.height, mimeType: image.mimeType }), image);
+      return;
+    }
     if (request.name === "navigate") {
       const result = await runNavigation(tab, request);
       answerTool(request, true, JSON.stringify(result));
@@ -975,6 +1117,7 @@ async function initializeConversation() {
       if (["sonnet", "opus", "haiku"].includes(stored.model)) model.value = stored.model;
       if (["low", "medium", "high", "xhigh", "max"].includes(stored.effort)) effort.value = stored.effort;
       history = stored.history;
+      limitScreenshots(history);
       for (const entry of history) {
         if (["user", "assistant", "error"].includes(entry.kind) && typeof entry.text === "string") addMessage(entry.kind, entry.text, entry);
         else if (entry.kind === "tool" && entry.request && typeof entry.result === "string") addToolEntry(entry.request, !!entry.ok, entry.result, entry.pageUrl, entry);
@@ -991,5 +1134,6 @@ async function initializeConversation() {
     reconnect.hidden = true;
   }
 }
+toolDetails.addEventListener("close", () => { toolDetailsImage.hidden = true; toolDetailsImage.removeAttribute("src"); });
 void initializeHelperLink();
 void initializeConversation();

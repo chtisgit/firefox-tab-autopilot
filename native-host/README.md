@@ -1,6 +1,6 @@
 # Firefox native helper
 
-The helper connects the sidebar to the local Claude Code CLI. It sends prompts in ordered chunks to the helper, pipes them to the CLI on standard input, streams text responses, and resumes each window's saved conversation after reopening the sidebar. Prompts are limited to 16 MiB of UTF-8 text; Claude’s context limits may be lower. Claude can request a page overview, page-script execution and navigation through a private local MCP bridge; the sidebar asks for approval for each operation unless its “Don't ask for permission” toggle is enabled.
+The helper connects the sidebar to the local Claude Code CLI. It sends prompts in ordered chunks to the helper, pipes them to the CLI on standard input, streams text responses, and resumes each window's saved conversation after reopening the sidebar. Prompts are limited to 16 MiB of UTF-8 text; Claude’s context limits may be lower. Claude can request a page overview, page-script execution, navigation and screenshots through a private local MCP bridge; the sidebar asks for approval for each operation unless its “Don't ask for permission” toggle is enabled.
 
 ## Installation and troubleshooting
 
