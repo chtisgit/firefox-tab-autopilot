@@ -1,3 +1,5 @@
+* Conserve token usage by matching investigation and validation to the scope of the task. For small wording or CSS changes, use targeted checks. For functional changes, run the relevant regression tests. Reserve full test suites, extensive investigation and package verification for releases or changes that genuinely require them. Keep routine progress updates and final responses concise.
+
 * Commit messages should seldom be one-liners (only if the changes are also minimal).
   Explain the changes in the commit message, so the reader understands what the commit contains without reading the corresponding code.
   For substantive changes, include a detailed bulleted list of what changed and, when available, the reasoning behind the changes. Use asterisks (`*`) for bullet points, not dashes.
