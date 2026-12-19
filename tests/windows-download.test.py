@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='tab-autopilot-download-test-') as tmp:
 $ErrorActionPreference = 'Continue'
 New-PSDrive -Name HKCU -PSProvider FileSystem -Root $env:MOCK_REGISTRY | Out-Null
 function Invoke-RestMethod { param($Uri, $Headers, [switch]$UseBasicParsing)
-    if ($Uri -ne 'https://api.github.com/repos/chtisgit/firefox-tab-autopilot/commits/v1.0.0') { throw "Unexpected API: $Uri" }
+    if ($Uri -ne 'https://api.github.com/repos/chtisgit/firefox-tab-autopilot/commits/v1.1.0') { throw "Unexpected API: $Uri" }
     return @{ sha = ('a' * 40) }
 }
 function Invoke-WebRequest { param($Uri, $Headers, [switch]$UseBasicParsing, $OutFile)

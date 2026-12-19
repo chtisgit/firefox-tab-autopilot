@@ -21,17 +21,17 @@ See [Claude Code setup](https://code.claude.com/docs/en/setup) for additional in
 
 ## Install online
 
-For v1.0.0, open PowerShell as the Windows user who runs Firefox and execute:
+For v1.1.0, open PowerShell as the Windows user who runs Firefox and execute:
 
 ```powershell
-irm https://raw.githubusercontent.com/chtisgit/firefox-tab-autopilot/v1.0.0/installer/windows/install.ps1 | iex
+irm https://raw.githubusercontent.com/chtisgit/firefox-tab-autopilot/v1.1.0/installer/windows/install.ps1 | iex
 ```
 
 The installer resolves the release tag to a commit and downloads a single matching repository snapshot. It also downloads the pinned Windows x64 Bun archive and verifies its SHA-256 checksum before installing.
 
 The helper is installed in `%LOCALAPPDATA%\TabAutopilot` and registered with Firefox under `HKCU\Software\Mozilla\NativeMessagingHosts\tab_autopilot_helper`. Administrator privileges and a separate Node.js or Bun installation are unnecessary.
 
-Obtain the matching extension from the [Tab Autopilot releases page](https://github.com/chtisgit/firefox-tab-autopilot/releases). Load it in Firefox as described in the [main README](https://github.com/chtisgit/firefox-tab-autopilot/blob/v1.0.0/README.md) and open the sidebar. Look for **Helper connected**.
+Obtain the matching extension from the [Tab Autopilot releases page](https://github.com/chtisgit/firefox-tab-autopilot/releases). Load it in Firefox as described in the [main README](https://github.com/chtisgit/firefox-tab-autopilot/blob/v1.1.0/README.md) and open the sidebar. Look for **Helper connected**.
 
 ## Install from an offline bundle
 

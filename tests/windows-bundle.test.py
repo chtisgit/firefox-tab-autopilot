@@ -13,6 +13,7 @@ EXPECTED_BUN_SHA256 = json.loads((ROOT / 'installer/windows/bun-release.json').r
 expected = {
     'install.ps1': ROOT / 'installer/windows/install.ps1',
     'README.md': ROOT / 'installer/windows/README.md',
+    'LICENSE.txt': ROOT / 'LICENSE.txt',
     'bun-release.json': ROOT / 'installer/windows/bun-release.json',
     'uninstall.ps1': ROOT / 'installer/windows/uninstall.ps1',
     'probe-ipc.js': ROOT / 'installer/windows/probe-ipc.js',

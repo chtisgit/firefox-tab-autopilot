@@ -44,6 +44,7 @@ def main():
     files = {
         WINDOWS / 'install.ps1': 'install.ps1',
         WINDOWS / 'README.md': 'README.md',
+        ROOT / 'LICENSE.txt': 'LICENSE.txt',
         WINDOWS / 'bun-release.json': 'bun-release.json',
         WINDOWS / 'uninstall.ps1': 'uninstall.ps1',
         WINDOWS / 'probe-ipc.js': 'probe-ipc.js',

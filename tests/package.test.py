@@ -24,6 +24,7 @@ class Links(HTMLParser):
 
 with zipfile.ZipFile(ROOT / 'tab-autopilot-test.zip') as archive:
     names = set(archive.namelist())
+    assert archive.read("LICENSE.txt") == (ROOT / "LICENSE.txt").read_bytes()
     assert archive.read("page-indicator.js") == (ROOT / "page-indicator.js").read_bytes()
     protocol = json.loads(archive.read('native-host/protocol-version.json'))
     assert protocol == json.loads((ROOT / 'native-host/protocol-version.json').read_text())

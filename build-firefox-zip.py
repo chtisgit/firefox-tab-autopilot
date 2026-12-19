@@ -13,7 +13,7 @@ def main():
     subprocess.run(["node", "scripts/purge-css.js"], check=True)
     purged_css = {Path(name): Path("build/purged-css") / name for name in ("sidebar.css", "privacy.css")}
     paths = [Path(name) for name in (
-        "manifest.json", "background.js", "sidepanel.html", "sidebar.js", "sidebar.css", "page-overview.js", "page-indicator.js", "privacy.html", "privacy.css", "attribution.html", "attribution.js",
+        "LICENSE.txt", "manifest.json", "background.js", "sidepanel.html", "sidebar.js", "sidebar.css", "page-overview.js", "page-indicator.js", "privacy.html", "privacy.css", "attribution.html", "attribution.js",
         "icon-128.png", "icon-256.png", "claude.svg", "assets/login.svg", "native-host/protocol-version.json",
         "assets/SourceSerif4.LICENSE",
         "vendor/markdown-it.min.js", "vendor/markdown-it.LICENSE",

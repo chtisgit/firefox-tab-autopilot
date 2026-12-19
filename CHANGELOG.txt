@@ -1,3 +1,11 @@
+v1.1.0
+
+* Claude can navigate the automation tab to a new address, go back or forward, and reload the page, with clearer feedback when navigation completes or fails.
+* Claude can capture screenshots of the visible page or a selected element. Screenshot previews are available in the conversation and restored when reopening the sidebar, subject to a local storage limit.
+* An amber page border shows when Claude is working. Magenta outlines highlight the elements Claude intends to interact with, making browser actions easier to follow.
+* Claude is encouraged to use visible page interactions and highlighted controls, with background requests as a fallback. It can ask you to perform actions that require genuine user input.
+* Screenshot capture requests optional all-sites permission from Firefox. Update the local helper to the version matching this release. The sidebar provides the matching installation instructions if the installed helper is incompatible.
+
 v1.0.0
 
 * Start and resume Claude Code conversations in a Firefox sidebar using your existing Claude Code sign-in. Responses stream with Markdown formatting, and each conversation can use a selected model and effort level.
