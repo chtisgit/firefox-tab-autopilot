@@ -77,7 +77,7 @@ Firefox stores the visible transcript and tool-call details locally, associated 
 
 ### Helper compatibility
 
-The extension and helper check their protocol versions when connecting. If they differ, install the matching helper or extension using the platform guide above. Existing conversations are preserved.
+The extension and helper check their protocol versions when connecting. If the helper is missing or incompatible, the sidebar provides a link to the installation instructions for the installed extension version. Follow the instructions, then click **Try again**. Existing conversations are preserved.
 
 The shared protocol version in `native-host/protocol-version.json` is independent of the extension's release version. Increment it whenever the sidebar–helper protocol changes and package matching versions together. See the [native helper README](native-host/README.md) for implementation details.
 

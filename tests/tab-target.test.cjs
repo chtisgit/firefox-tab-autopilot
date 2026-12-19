@@ -6,6 +6,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { randomUUID } = require('node:crypto');
 const protocolVersion = JSON.parse(fs.readFileSync('native-host/protocol-version.json', 'utf8')).version;
+const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+const repository = 'https://github.com/chtisgit/firefox-tab-autopilot';
+let platform = 'linux';
 
 function event() {
   const listeners = [];
@@ -58,7 +61,7 @@ const browser = {
     async get(key) { return { [key]: storage.get(key) }; },
     async set(values) { for (const [key, value] of Object.entries(values)) storage.set(key, value); },
   } },
-  runtime: { getURL(path) { return `moz-extension://test/${path}`; }, connect() {
+  runtime: { getManifest() { return manifest; }, async getPlatformInfo() { return { os: platform }; }, getURL(path) { return `moz-extension://test/${path}`; }, connect() {
     portMessages = event();
     port = { onMessage: portMessages, onDisconnect: event(), disconnect() {}, postMessage(message) { sent.push(message); } };
     return port;
@@ -210,6 +213,21 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.equal(value('turn.tab.id'), 2, 'new conversation chooses its first prompt tab');
   portMessages.emit({ type: 'chat_done', id: value('turn.id') });
   await flush();
+  assert.equal(get('#helper-install').hidden, true, 'the installer link is hidden while connected');
+  assert.equal(get('#helper-install').href, `${repository}/blob/v${manifest.version}/installer/linux/README.md`);
+  platform = 'win';
+  await value('initializeHelperLink()');
+  assert.equal(get('#helper-install').href, `${repository}/blob/v${manifest.version}/installer/windows/README.md`);
+  platform = 'mac';
+  await value('initializeHelperLink()');
+  assert.equal(get('#helper-install').href, `${repository}/releases/tag/v${manifest.version}`);
+  platform = 'linux';
+  await value('initializeHelperLink()');
+  value('connect()');
+  assert.equal(get('#helper-install').hidden, true, 'retry hides the install link during connection');
+  portMessages.emit({ type: 'disconnected', error: 'Native host not found' });
+  assert.equal(get('#helper-install').hidden, false, 'missing helper shows matching installation instructions');
+  assert.equal(get('#helper-install').textContent, `Install helper for v${manifest.version}`);
   for (const reported of [undefined, null, 0, String(protocolVersion), protocolVersion + 1]) {
     value('connect()');
     const openCount = sent.filter((message) => message.type === 'open_chat').length;
@@ -217,6 +235,7 @@ const value = (expression) => vm.runInContext(expression, context);
     await flush();
     assert.equal(sent.filter((message) => message.type === 'open_chat').length, openCount, 'incompatible helper must not open a chat');
     assert.equal(get('#status').textContent, 'Incompatible local helper.');
+    assert.equal(get('#helper-install').hidden, false, 'incompatible helper shows matching installation instructions');
     assert.match(get('#detail').textContent, /protocol/i);
     if (reported === protocolVersion + 1) assert.match(get('#detail').textContent, /Update the extension/);
     else assert.match(get('#detail').textContent, /installer/);
@@ -233,14 +252,17 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.equal(sent.filter((message) => message.type === 'open_chat').length, openCount + 1, 'retry with matching helper opens a chat');
   portMessages.emit({ type: 'open_chat_done', id: 'sidebar-open', resumed: true });
   await flush();
+  assert.equal(get('#helper-install').hidden, true, 'matching helper retry hides the installation link');
   context.fetch = async () => ({ ok: false });
   const sentBefore = sent.length;
   await value('initializeConversation()');
   assert.equal(sent.length, sentBefore, 'missing bundled protocol version does not connect');
   assert.equal(get('#status').textContent, 'Extension installation is invalid.');
+  assert.equal(get('#helper-install').hidden, true, 'a damaged extension requires reinstalling the extension');
   context.fetch = async () => ({ ok: true, async json() { return { version: '1' }; } });
   await value('initializeConversation()');
   assert.equal(sent.length, sentBefore, 'invalid bundled protocol version does not connect');
   assert.equal(get('#status').textContent, 'Extension installation is invalid.');
+  assert.equal(get('#helper-install').hidden, true, 'a damaged extension requires reinstalling the extension');
   console.log('Target selection, confirmation, turn binding, restoration and closure passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

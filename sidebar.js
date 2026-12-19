@@ -1,6 +1,7 @@
 const status = document.querySelector("#status");
 const detail = document.querySelector("#detail");
 const reconnect = document.querySelector("#reconnect");
+const helperInstall = document.querySelector("#helper-install");
 const connectionView = document.querySelector("#connection-view");
 const chatView = document.querySelector("#chat-view");
 const connectionIndicator = document.querySelector("#connection-indicator");
@@ -285,6 +286,24 @@ function addToolEntry(request, ok, result, pageUrl, saved = null) {
   scrollToLatest();
 }
 
+// Link to the installation instructions for this installed extension version.
+async function initializeHelperLink() {
+  const version = browser.runtime.getManifest().version;
+  const repository = "https://github.com/chtisgit/firefox-tab-autopilot";
+  const tag = `v${encodeURIComponent(version)}`;
+  helperInstall.href = `${repository}/releases/tag/${tag}`;
+  helperInstall.textContent = `Install helper for v${version}`;
+  try {
+    const { os } = await browser.runtime.getPlatformInfo();
+    if (os === "linux" || os === "win") {
+      const platform = os === "win" ? "windows" : "linux";
+      helperInstall.href = `${repository}/blob/${tag}/installer/${platform}/README.md`;
+    }
+  } catch (_) {
+    // The version-specific release page remains available as a fallback.
+  }
+}
+
 // Connect a sidebar to its helper and handle streamed chat events.
 function connect() {
   clearTimeout(handshakeTimer);
@@ -297,6 +316,7 @@ function connect() {
   status.textContent = "Connecting to the local helper…";
   detail.textContent = "";
   reconnect.hidden = true;
+  helperInstall.hidden = true;
 
   const port = browser.runtime.connect({ name: "tab-autopilot-helper" });
   connection = port;
@@ -329,6 +349,7 @@ function connect() {
     status.textContent = title;
     detail.textContent = reason || "Install the helper, then try again.";
     reconnect.hidden = false;
+    helperInstall.hidden = protocolVerified;
   };
   port.onMessage.addListener((event) => {
     if (connection !== port) return;
@@ -338,8 +359,8 @@ function connect() {
         const description = Number.isSafeInteger(reported) && reported > 0 ? String(reported) : "missing or invalid";
         const advice = Number.isSafeInteger(reported) && reported > protocolVersion ?
           "Update the extension or install the helper from the matching extension release." :
-          "Run the Node.js or Bun installer from the matching extension release, then try again.";
-        return fail(`Extension protocol: ${protocolVersion}; helper protocol: ${description}. ${advice}`, "Incompatible local helper.");
+          "Follow the installer instructions for this extension version, then try again.";
+        return fail(`${advice} (Extension protocol ${protocolVersion}, helper protocol ${description}.)`, "Incompatible local helper.");
       }
       protocolVerified = true;
       port.postMessage({ type: "open_chat", id: "sidebar-open", conversationId, create: !workspaceReady });
@@ -777,6 +798,7 @@ reconnect.addEventListener("click", connect);
 
 // Restore the conversation assigned to this Firefox window, or create a new one.
 async function initializeConversation() {
+  helperInstall.hidden = true;
   try {
     // The bundled version belongs to this extension, not to the installed helper.
     const response = await fetch(browser.runtime.getURL("native-host/protocol-version.json"));
@@ -826,4 +848,5 @@ async function initializeConversation() {
     reconnect.hidden = true;
   }
 }
+void initializeHelperLink();
 void initializeConversation();
