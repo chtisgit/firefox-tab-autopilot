@@ -14,6 +14,7 @@ const MAX_PROMPT_BYTES = 16 * 1024 * 1024;
 const MAX_CHUNK_UNITS = 32 * 1024;
 const MODELS = new Set(["sonnet", "opus", "haiku"]);
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const BROWSER_SYSTEM_PROMPT = "When interacting with specific page elements through execute_script, supply their CSS selectors in highlightSelectors so the user can see what you are interacting with. Prefer visible page interactions over making API requests in the background. Use direct API requests when they offer a meaningful advantage for the task.";
 const littleEndian = os.endianness() === "LE";
 const decoder = new TextDecoder("utf-8", { fatal: true });
 // Read the installed protocol version rather than the current source checkout.
@@ -184,6 +185,7 @@ async function startChat(message) {
     "--model", model, "--effort", effort, "--tools", "", "--no-chrome",
     "--strict-mcp-config", "--mcp-config", mcpConfigPath,
     "--allowedTools", "mcp__firefox__page_overview,mcp__firefox__execute_script,mcp__firefox__navigate,mcp__firefox__take_screenshot",
+    "--append-system-prompt", BROWSER_SYSTEM_PROMPT,
     "--settings", '{"disableAllHooks":true}', "--disable-slash-commands"];
   if (sessionId) args.push("--resume", sessionId);
   const env = { ...process.env };
