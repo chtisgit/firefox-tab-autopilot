@@ -710,7 +710,10 @@ async function runNavigation(tab, request) {
   const args = request.arguments;
   const destination = navigationUrl(args);
   const api = browser.webNavigation;
+  const historyAction = args.action === "back" || args.action === "forward";
   let started = false;
+  let observed = false;
+  let historyStartTimer;
   let pendingUrl = null;
   let redirected = false;
   let duplicateStart = false;
@@ -726,6 +729,8 @@ async function runNavigation(tab, request) {
   const competing = () => abort(new Error("Another navigation interrupted the requested navigation. Inspect the current page before continuing."));
   const before = (event) => {
     if (!matches(event)) return;
+    observed = true;
+    clearTimeout(historyStartTimer);
     if (committed || (!started && destination && event.url !== destination)) return competing();
     if (started && event.url !== pendingUrl) redirected = true;
     if (started && event.url === pendingUrl) duplicateStart = true;
@@ -734,17 +739,23 @@ async function runNavigation(tab, request) {
   };
   const commit = (event) => {
     if (!matches(event)) return;
-    if (committed || !started || (redirected && !event.transitionQualifiers?.some((qualifier) => qualifier === "server_redirect" || qualifier === "client_redirect"))) return competing();
+    if (committed || !started ||
+        (historyAction && event.transitionQualifiers && !event.transitionQualifiers.includes("forward_back")) ||
+        (args.action === "reload" && !redirected && event.transitionType && event.transitionType !== "reload") ||
+        (redirected && !event.transitionQualifiers?.some((qualifier) => qualifier === "server_redirect" || qualifier === "client_redirect"))) return competing();
     committed = event;
   };
   const sameDocument = (event) => {
     if (!matches(event)) return;
+    observed = true;
+    clearTimeout(historyStartTimer);
     if (committed) {
       // A newly loaded document can update its history before all resources finish.
       if (committed.documentId && event.documentId && committed.documentId !== event.documentId) return competing();
       return;
     }
     if (args.action === "reload" || (destination && event.url !== destination) ||
+        (historyAction && event.transitionQualifiers && !event.transitionQualifiers.includes("forward_back")) ||
         (request.documentId && event.documentId && request.documentId !== event.documentId)) return competing();
     resolveNavigation(event);
   };
@@ -790,6 +801,11 @@ async function runNavigation(tab, request) {
       else if (args.action === "back") await browser.tabs.goBack(tab.id);
       else if (args.action === "forward") await browser.tabs.goForward(tab.id);
       else await browser.tabs.reload(tab.id);
+      // Firefox resolves goBack/goForward even when no history entry exists.
+      // A real navigation emits a start or same-document event soon after dispatch.
+      if (historyAction && !observed && !interrupted) {
+        historyStartTimer = setTimeout(() => abort(new Error("Firefox did not start a history navigation. There may be no history entry, or navigation may still occur.")), 2000);
+      }
     };
     const [, finished] = await Promise.race([Promise.all([action(), completed]), failure]);
     const current = await browser.tabs.get(tab.id);
@@ -800,6 +816,7 @@ async function runNavigation(tab, request) {
     return { status: "complete", url: (current.url || "").slice(0, 10000), title: (current.title || "").slice(0, 2000) };
   } finally {
     clearTimeout(timer);
+    clearTimeout(historyStartTimer);
     for (const [event, listener] of listeners) event.removeListener(listener);
     if (cancelPageOperation === cancel) cancelPageOperation = null;
   }
