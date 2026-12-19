@@ -82,7 +82,7 @@ let acceleratePageTimeout = false;
 const context = vm.createContext({
   browser, console, crypto: { randomUUID }, TextEncoder, URL,
   async fetch() { return { ok: true, async json() { return { version: protocolVersion }; } }; },
-  setTimeout(fn, delay) { return setTimeout(fn, acceleratePageTimeout && delay === 30000 ? 20 : delay); }, clearTimeout,
+  setTimeout(fn, delay) { return setTimeout(fn, acceleratePageTimeout && delay === 2000 ? 5 : acceleratePageTimeout && delay === 30000 ? 20 : delay); }, clearTimeout,
   document: { querySelector: get, createElement: element },
   window: { markdownit: markdown, DOMPurify: { sanitize: (s) => s } },
   requestAnimationFrame(fn) { fn(); },
@@ -226,6 +226,16 @@ const value = (expression) => vm.runInContext(expression, context);
   await navigationRequest('nav-empty-history', { action: 'back' });
   assert.match(navResult('nav-empty-history').text, /No history entry/);
   browser.tabs.goBack = realBack;
+  acceleratePageTimeout = true;
+  await navigationRequest('nav-no-event', { action: 'forward' });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  await flush();
+  assert.match(navResult('nav-no-event').text, /no history entry/i);
+  acceleratePageTimeout = false;
+  await navigationRequest('nav-competing-history', { action: 'back' });
+  navEvent('onReferenceFragmentUpdated', 'https://second.test/#unrelated', 'back-doc', { transitionQualifiers: [] });
+  await flush();
+  assert.match(navResult('nav-competing-history').text, /Another navigation/);
   get('#skip-approval').checked = false;
   await navigationRequest('nav-stale', { action: 'reload' });
   tabs.get(2).documentId = 'changed-document';
