@@ -1,0 +1,8 @@
+v1.0.0
+
+* Start and resume Claude Code conversations in a Firefox sidebar using your existing Claude Code sign-in. Responses stream with Markdown formatting, and each conversation can use a selected model and effort level.
+* Ask Claude to inspect a web page using a structured overview of its content, links and controls, or run JavaScript to read and interact with the page.
+* Keep control of browser automation with approval prompts, an optional automatic approval setting, a countdown and a clickable record of each tool call and its result.
+* Keep automation on a selected tab while browsing other tabs, and switch targets between responses with confirmation.
+* Restore independent conversations and automation targets for each Firefox window, or start a fresh conversation with New chat.
+* Install the local helper on Linux with Node.js or Bun, or on Windows x64 with the PowerShell installer and its bundled Bun runtime. The sidebar links to the matching installation instructions when the helper is missing or incompatible.
