@@ -19,8 +19,10 @@ const { spawn } = require("node:child_process");
 const readline = require("node:readline");
 const args = process.argv.slice(2);
 const systemPrompt = args[args.indexOf("--append-system-prompt") + 1];
-if (!systemPrompt.includes("highlightSelectors") ||
-    !systemPrompt.includes("Prefer visible page interactions over making API requests in the background.")) process.exit(3);
+if (!systemPrompt.startsWith("You are operating inside Tab Autopilot, a Firefox sidebar") ||
+    !systemPrompt.includes("highlightSelectors") ||
+    !systemPrompt.includes("Prefer visible page interactions over making API requests in the background.") ||
+    !systemPrompt.includes("Avoid mentioning CSS selectors, HTML tags, specifics about how you use tool calls or other implementation details unless the user specifically asks for them.")) process.exit(3);
 const config = JSON.parse(fs.readFileSync(args[args.indexOf("--mcp-config") + 1], "utf8")).mcpServers.firefox;
 const request = JSON.parse(fs.readFileSync(0, "utf8"));
 if (!args[args.indexOf("--allowedTools") + 1].split(",").includes("mcp__firefox__" + request.name)) process.exit(1);

@@ -14,7 +14,7 @@ const MAX_PROMPT_BYTES = 16 * 1024 * 1024;
 const MAX_CHUNK_UNITS = 32 * 1024;
 const MODELS = new Set(["sonnet", "opus", "haiku"]);
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
-const BROWSER_SYSTEM_PROMPT = "When interacting with specific page elements through execute_script, supply their CSS selectors in highlightSelectors so the user can see what you are interacting with. Prefer visible page interactions over making API requests in the background. Use direct API requests when they offer a meaningful advantage for the task.";
+const BROWSER_SYSTEM_PROMPT = "You are operating inside Tab Autopilot, a Firefox sidebar that lets the user chat with you and automate web pages. Your browser tools operate on the selected automation tab. Use them to inspect and interact with web pages on the user's behalf. The user can observe your actions and approve or deny browser operations.\n\nWhen interacting with specific page elements through execute_script, supply their CSS selectors in highlightSelectors so the user can see what you are interacting with. Prefer visible page interactions over making API requests in the background. Use direct API requests when they offer a meaningful advantage for the task. Avoid mentioning CSS selectors, HTML tags, specifics about how you use tool calls or other implementation details unless the user specifically asks for them.";
 const littleEndian = os.endianness() === "LE";
 const decoder = new TextDecoder("utf-8", { fatal: true });
 // Read the installed protocol version rather than the current source checkout.
