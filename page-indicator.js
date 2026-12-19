@@ -10,7 +10,7 @@
     .border { position: absolute; inset: 0; border: 3px solid #d99045; box-shadow: inset 0 0 12px #d9904540; border-radius: 6px; }
     .border.running { animation: autopilot-pulse 1.4s ease-in-out infinite; }
     @keyframes autopilot-pulse { 50% { border-color: #aa551d; box-shadow: inset 0 0 18px #d9904570; } }
-    .highlight { position: absolute; border: 2px solid #d629b3; border-radius: 4px; box-shadow: 0 0 0 2px #fff9; }
+    .highlight { position: absolute; border: 4px solid #d629b3; border-radius: 4px; box-shadow: 0 0 0 2px #fff9; }
     @media (prefers-reduced-motion: reduce) { .border.running { animation: none; } }
   `;
 
