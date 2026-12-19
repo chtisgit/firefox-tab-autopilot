@@ -22,7 +22,7 @@ The extension uses your existing Claude Code sign-in through a small JavaScript 
 ### Prerequisites
 
 - **Firefox 153 or later.** Running page scripts also requires Firefox's optional user-scripts permission.
-- **Node.js or Bun** for the helper, and an installed, signed-in **Claude Code CLI**.
+- An installed, signed-in **Claude Code CLI**. On Linux, the helper also requires **Node.js or Bun**; the experimental Windows installer supplies its own Bun.
 - **Python 3, Node.js and npm** to build the extension ZIP.
 - **Linux** for the standard native helper installer. Experimental Windows installer sources are in `installer/windows/`.
 
@@ -31,8 +31,8 @@ The extension uses your existing Claude Code sign-in through a small JavaScript 
 From the project directory, register the helper using either Node.js or Bun:
 
 ```sh
-node native-host/install.js
-# Or: bun native-host/install.js
+node installer/linux/install.js
+# Or: bun installer/linux/install.js
 ```
 
 Then build the extension:
@@ -45,6 +45,18 @@ npm ci
 `npm ci` installs the build dependencies; after that, run `./build.sh` again whenever you need a new ZIP.
 
 This copies the helper into `~/.config/firefox-tab-autopilot`, registers it with Firefox, and creates `tab-autopilot-test.zip`. The installed helper does not depend on the checkout.
+
+### Experimental Windows helper
+
+Install Claude Code separately in PowerShell with `irm https://claude.ai/install.ps1 | iex`, then sign in with `claude`. The Claude desktop app alone does not provide the CLI. Once this branch is published and the repository is publicly accessible, install the experimental helper in PowerShell with:
+
+```powershell
+irm https://raw.githubusercontent.com/chtisgit/firefox-tab-autopilot/windows/installer/windows/install.ps1 | iex
+```
+
+The installer downloads a single snapshot of the Windows branch and a pinned Bun Windows x64 release, verifies Bun's SHA-256 checksum, and installs for the current user under `%LOCALAPPDATA%\TabAutopilot`. It registers the helper with Firefox without changing the system PATH. The extension must use the same protocol version as the helper. This preview only supports a fresh install; to replace an existing test installation, first run `%LOCALAPPDATA%\TabAutopilot\uninstall.ps1` from PowerShell as `& "$env:LOCALAPPDATA\TabAutopilot\uninstall.ps1"`, then rerun the installer. The uninstaller leaves conversations and Claude Code in place.
+
+For an offline Windows test bundle, build the extension and run `python3 installer/windows/build-test-bundle.py --bun-archive /path/to/bun-windows-x64.zip` with the pinned Bun archive. The bundle contains the extension and helper from the current checkout.
 
 ### 2. Load it in Firefox
 
@@ -108,7 +120,8 @@ For registration details, troubleshooting, and uninstall instructions, see the [
 | `sidepanel.html`, `sidebar.js`, `sidebar.css` | Sidebar interface, chat, approvals, and browser tool handling |
 | `page-overview.js` | Page outline injected into the selected tab |
 | `background.js` | Firefox background script and native messaging connection |
-| `native-host/` | JavaScript helper, MCP bridge, and Linux installer |
+| `native-host/` | JavaScript helper and MCP bridge |
+| `installer/linux/` | Linux installer and uninstaller |
 | `build.sh` | Runs the extension ZIP build from any working directory |
 | `build-firefox-zip.py` | Builds the temporary Firefox add-on ZIP |
 | `vendor/` | Bundled markdown-it and DOMPurify browser builds and licenses |

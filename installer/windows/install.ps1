@@ -2,9 +2,52 @@
 [CmdletBinding()]
 param([switch]$ProbeOnly)
 
+& {
+param([switch]$ProbeOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$BunSha256 = 'cd2c0fccc78f3ede1f50ca827a15f063eda13d4d150a3d0674f4f6e323d864a5'
+
+# An Invoke-Expression invocation has no script directory. Download one immutable
+# repository snapshot, then run its ordinary installer with a matching payload.
+if ([string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+    if ($ProbeOnly) { throw 'For the socket probe, download the offline test bundle and run install.ps1 -ProbeOnly.' }
+    $DownloadDir = Join-Path ([IO.Path]::GetTempPath()) ('tab-autopilot-download-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $DownloadDir | Out-Null
+    $OldTls = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = $OldTls -bor [Net.SecurityProtocolType]::Tls12
+        $headers = @{ 'User-Agent' = 'TabAutopilot-Installer' }
+        $commit = (Invoke-RestMethod -Uri 'https://api.github.com/repos/chtisgit/firefox-tab-autopilot/commits/windows' -Headers $headers -UseBasicParsing).sha
+        if ($commit -notmatch '^[0-9a-f]{40}$') { throw 'GitHub did not return a valid source revision.' }
+        $repoZip = Join-Path $DownloadDir 'source.zip'
+        Invoke-WebRequest -Uri "https://github.com/chtisgit/firefox-tab-autopilot/archive/$commit.zip" -Headers $headers -UseBasicParsing -OutFile $repoZip
+        $sourceRoot = Join-Path $DownloadDir 'source'
+        Expand-Archive -LiteralPath $repoZip -DestinationPath $sourceRoot
+        $roots = @(Get-ChildItem -LiteralPath $sourceRoot -Directory)
+        if ($roots.Count -ne 1) { throw 'The source archive has an unexpected layout.' }
+        $repo = $roots[0].FullName
+        $windows = Join-Path $repo 'installer/windows'
+        $release = Get-Content -LiteralPath (Join-Path $windows 'bun-release.json') -Raw | ConvertFrom-Json
+        if ($release.version -notmatch '^\d+\.\d+\.\d+$' -or $release.windowsX64Sha256 -notmatch '^[0-9a-f]{64}$') { throw 'The pinned Bun release metadata is invalid.' }
+        $payload = Join-Path $windows 'payload'
+        New-Item -ItemType Directory -Path $payload | Out-Null
+        foreach ($name in @('tab-autopilot-helper.js', 'browser-mcp.js', 'protocol-version.json')) {
+            Copy-Item -LiteralPath (Join-Path $repo "native-host/$name") -Destination (Join-Path $payload $name)
+        }
+        $bunArchive = Join-Path $payload 'bun-windows-x64.zip'
+        Invoke-WebRequest -Uri "https://github.com/oven-sh/bun/releases/download/bun-v$($release.version)/bun-windows-x64.zip" -Headers $headers -UseBasicParsing -OutFile $bunArchive
+        if ((Get-FileHash -LiteralPath $bunArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $release.windowsX64Sha256) { throw 'The downloaded Bun archive failed SHA-256 verification.' }
+        & (Join-Path $windows 'install.ps1')
+    } finally {
+        [Net.ServicePointManager]::SecurityProtocol = $OldTls
+        Remove-Item -LiteralPath $DownloadDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    return
+}
+
+$BunRelease = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'bun-release.json') -Raw | ConvertFrom-Json
+$BunSha256 = $BunRelease.windowsX64Sha256
+if ($BunRelease.version -notmatch '^\d+\.\d+\.\d+$' -or $BunSha256 -notmatch '^[0-9a-f]{64}$') { throw 'The pinned Bun release metadata is invalid.' }
 $Payload = Join-Path $PSScriptRoot 'payload'
 $BunArchive = Join-Path $Payload 'bun-windows-x64.zip'
 $Probe = Join-Path $PSScriptRoot 'probe-ipc.js'
@@ -29,7 +72,7 @@ try {
     if ($ProbeOnly) {
         & $BunExe $Probe
         if ($LASTEXITCODE -ne 0) { throw "Socket probe failed (exit $LASTEXITCODE)." }
-        exit 0
+        return
     }
 
     # This preview only installs into an unused location; it never replaces another host.
@@ -102,3 +145,4 @@ try {
 } finally {
     Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue
 }
+} -ProbeOnly:$ProbeOnly

@@ -5,8 +5,8 @@ The helper connects the sidebar to the local Claude Code CLI. It sends prompts i
 On Linux, register the helper for the current user from the project directory using Node.js or Bun:
 
 ```sh
-node native-host/install.js
-# Or: bun native-host/install.js
+node installer/linux/install.js
+# Or: bun installer/linux/install.js
 ```
 
 Firefox 153 or later is required for the script execution API. The installer copies the helper, MCP bridge, uninstaller, and generated launcher to `~/.config/firefox-tab-autopilot/`. It creates `~/.mozilla/native-messaging-hosts/tab_autopilot_helper.json`, authorizing the add-on ID `tab-autopilot@local.invalid` and pointing to the installed launcher. The checkout is not needed after installation. The installer will not overwrite a different registration or modified installed files. The launcher records the absolute path of the Node.js or Bun executable used to run the installer, so Firefox can start it even if it is not on Firefox's PATH. Re-run the installer if the runtime path changes, to switch runtimes, or to update the helper.

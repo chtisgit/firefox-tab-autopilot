@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-INSTALLER = ROOT / 'native-host/install.js'
+INSTALLER = ROOT / 'installer/linux/install.js'
 LEGACY_FILES = ('tab-autopilot-helper.js', 'browser-mcp.js', 'uninstall.js', 'launch-helper.sh')
 
 def digest(data):
@@ -30,7 +30,8 @@ for runtime in filter(None, (shutil.which('node'), shutil.which('bun'))):
         directory.mkdir(parents=True)
         files = {}
         for name in LEGACY_FILES:
-            data = b'#!/bin/sh\n' if name == 'launch-helper.sh' else (ROOT / 'native-host' / name).read_bytes()
+            source = ROOT / ('installer/linux' if name == 'uninstall.js' else 'native-host') / name
+            data = b'#!/bin/sh\n' if name == 'launch-helper.sh' else source.read_bytes()
             (directory / name).write_bytes(data)
             files[name] = digest(data)
         marker.write_text(json.dumps({'version': 1, 'files': files}))

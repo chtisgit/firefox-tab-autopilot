@@ -8,12 +8,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = ROOT / 'installer/windows'
-BUN_SHA256 = 'cd2c0fccc78f3ede1f50ca827a15f063eda13d4d150a3d0674f4f6e323d864a5'
+BUN_RELEASE = json.loads((WINDOWS / 'bun-release.json').read_text())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--bun-archive', type=Path, required=True, help='Official bun-v1.4.4 bun-windows-x64.zip')
+    parser.add_argument('--bun-archive', type=Path, required=True, help=f"Official bun-v{BUN_RELEASE['version']} bun-windows-x64.zip")
     parser.add_argument('--output', type=Path, default=WINDOWS / 'tab-autopilot-windows-test.zip')
     args = parser.parse_args()
     archive = args.bun_archive.resolve()
@@ -22,8 +22,8 @@ def main():
         for chunk in iter(lambda: source.read(1024 * 1024), b''):
             checksum.update(chunk)
     digest = checksum.hexdigest()
-    if digest != BUN_SHA256:
-        raise SystemExit('Bun archive SHA-256 does not match the pinned official bun-v1.4.4 Windows x64 release.')
+    if digest != BUN_RELEASE['windowsX64Sha256']:
+        raise SystemExit(f"Bun archive SHA-256 does not match the pinned official bun-v{BUN_RELEASE['version']} Windows x64 release.")
     with zipfile.ZipFile(archive) as bun:
         if bun.testzip() is not None or 'bun-windows-x64/bun.exe' not in bun.namelist():
             raise SystemExit('The Bun archive is missing bun.exe or is damaged.')
@@ -43,6 +43,7 @@ def main():
                 raise SystemExit(f'The extension ZIP has an outdated {name}. Rebuild with ./build.sh.')
     files = {
         WINDOWS / 'install.ps1': 'install.ps1',
+        WINDOWS / 'bun-release.json': 'bun-release.json',
         WINDOWS / 'uninstall.ps1': 'uninstall.ps1',
         WINDOWS / 'probe-ipc.js': 'probe-ipc.js',
         WINDOWS / 'BUN-LICENSE.md': 'BUN-LICENSE.md',

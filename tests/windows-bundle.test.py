@@ -9,9 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE = ROOT / 'installer/windows/tab-autopilot-windows-test.zip'
-EXPECTED_BUN_SHA256 = 'cd2c0fccc78f3ede1f50ca827a15f063eda13d4d150a3d0674f4f6e323d864a5'
+EXPECTED_BUN_SHA256 = json.loads((ROOT / 'installer/windows/bun-release.json').read_text())['windowsX64Sha256']
 expected = {
     'install.ps1': ROOT / 'installer/windows/install.ps1',
+    'bun-release.json': ROOT / 'installer/windows/bun-release.json',
     'uninstall.ps1': ROOT / 'installer/windows/uninstall.ps1',
     'probe-ipc.js': ROOT / 'installer/windows/probe-ipc.js',
     'BUN-LICENSE.md': ROOT / 'installer/windows/BUN-LICENSE.md',

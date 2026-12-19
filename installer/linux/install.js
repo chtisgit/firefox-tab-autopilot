@@ -62,7 +62,11 @@ function install() {
     }
   }
   const contents = {};
-  for (const name of files.filter((name) => name !== "launch-helper.sh")) contents[name] = fs.readFileSync(path.join(__dirname, name));
+  // The uninstaller is alongside this script; the helper and protocol live in native-host.
+  for (const name of files.filter((name) => name !== "launch-helper.sh")) {
+    const sourceDir = name === "uninstall.js" ? __dirname : path.join(__dirname, "..", "..", "native-host");
+    contents[name] = fs.readFileSync(path.join(sourceDir, name));
+  }
   contents["launch-helper.sh"] = Buffer.from(`#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(helperPath)} "$@"\n`);
   fs.mkdirSync(installDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(hostDir, { recursive: true });
