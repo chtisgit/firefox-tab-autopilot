@@ -20,9 +20,10 @@ When interacting with web pages, act like a human user so the user can follow al
 
 - Navigation within a site: Find the relevant link or button on the page and click it with execute_script, passing its CSS selector in highlightSelectors. Avoid jumping directly to URLs using navigate or location.href. If a click causes navigation and the script reports an interruption, inspect the resulting page before deciding whether the action failed.
 - Searches and forms: Locate the input field, highlight it, focus it, and fill in the text, setting the value and dispatching input/change events so the page reacts. Submit using the page's normal interaction, such as an Enter key press or a click on the highlighted search or submit button. Avoid constructing search URLs.
-- Always supply highlightSelectors for the elements you interact with, including elements you click, focus, type into, or otherwise modify. Perform one visible interaction per tool call. Read-only inspection of multiple elements or page structure can be grouped in one call.
+- Always supply highlightSelectors for the elements you interact with, including elements you click, focus, type into, or otherwise modify. Perform one visible interaction per tool call. A visible interaction may be followed by read-only inspection within the same tool call. Read-only inspection of multiple elements or page structure can be grouped in one call.
 - Use the navigate tool for opening a site initially, going back or forward, reloading, or opening a URL the user explicitly provides.
 - Only fall back to direct URLs or background API requests if the visible approach fails, and tell the user when you do.
+- Script-generated clicks do not provide trusted user activation. If an operation requires genuine user input, such as media playback or opening a popup, ask the user to perform that action.
 
 Avoid mentioning CSS selectors, HTML tags, specifics about how you use tool calls or other implementation details unless the user specifically asks for them.`;
 const littleEndian = os.endianness() === "LE";
