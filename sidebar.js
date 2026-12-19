@@ -264,17 +264,18 @@ function addMessage(kind, text, saved = null) {
 // Add a clickable record of a page operation and its outcome to the chat.
 function addToolEntry(request, ok, result, pageUrl, saved = null) {
   const isScript = request.name === "execute_script";
+  const isNavigation = request.name === "navigate";
   const button = document.createElement("button");
   if (!saved) { history.push({ kind: "tool", request: { name: request.name, arguments: request.arguments }, ok, result, pageUrl }); scheduleSave(); }
   button.type = "button";
   button.className = "tool-entry";
-  const label = isScript ? "ran a script" : "viewed the page overview";
-  button.textContent = ok ? `🔧 Claude ${label}.` : `🔧 Claude's ${isScript ? "script" : "page overview"} did not complete.`;
+  const label = isNavigation ? "navigated the page" : isScript ? "ran a script" : "viewed the page overview";
+  button.textContent = ok ? `🔧 Claude ${label}.` : `🔧 Claude's ${isNavigation ? "navigation" : isScript ? "script" : "page overview"} did not complete.`;
   button.addEventListener("click", () => {
-    toolDetailsTitle.textContent = isScript ? "Script execution" : "Page overview";
+    toolDetailsTitle.textContent = isNavigation ? "Navigation" : isScript ? "Script execution" : "Page overview";
     toolDetailsUrl.textContent = pageUrl || "No page selected";
-    toolDetailsOperationLabel.textContent = isScript ? "Script" : "Overview scope";
-    toolDetailsOperation.textContent = isScript ? (request.arguments?.code || "No script provided") :
+    toolDetailsOperationLabel.textContent = isNavigation ? "Requested navigation" : isScript ? "Script" : "Overview scope";
+    toolDetailsOperation.textContent = isNavigation ? navigationDescription(request.arguments) : isScript ? (request.arguments?.code || "No script provided") :
       (request.arguments?.selector ? `CSS selector: ${request.arguments.selector}` : "Whole page");
     toolDetailsOutcome.textContent = ok ? "Completed" : "Not completed";
     // Format complete JSON for readability; truncated output and errors stay as sent.
@@ -416,7 +417,12 @@ function connect() {
         void showNextTool();
       } else if (event.type === "tool_cancelled") {
         toolQueue = toolQueue.filter((request) => request.requestId !== event.requestId);
-        if (currentTool?.requestId === event.requestId) finishTool();
+        if (currentTool?.requestId === event.requestId) {
+          if (currentTool.name === "navigate" && currentTool.navigationDispatched) {
+            addToolEntry(currentTool, false, "Navigation was cancelled and may continue in Firefox.", turn.tab?.url);
+          }
+          finishTool();
+        }
       } else if (event.type === "chat_delta" && typeof event.text === "string") {
         if (turn.afterTool) {
           turn.output = addMessage("assistant", "");
@@ -508,6 +514,26 @@ function answerTool(request, ok, text) {
   }
 }
 
+function navigationDescription(args) {
+  if (args.action === "goto") return `Go to ${args.url}`;
+  if (args.action === "back") return "Go back";
+  if (args.action === "forward") return "Go forward";
+  return "Reload the page";
+}
+
+function navigationUrl(args) {
+  if (!["goto", "back", "forward", "reload"].includes(args.action) ||
+      Object.keys(args).some((key) => key !== "action" && key !== "url")) throw new Error("Invalid navigation request.");
+  if (args.action !== "goto") {
+    if ("url" in args) throw new Error("Only goto accepts a URL.");
+    return null;
+  }
+  if (typeof args.url !== "string" || args.url.length > 10000 || !/^https?:\/\//i.test(args.url)) throw new Error("Navigation requires an absolute HTTP or HTTPS URL.");
+  const url = new URL(args.url);
+  if (!["http:", "https:"].includes(url.protocol)) throw new Error("Navigation requires an HTTP or HTTPS URL.");
+  return url.href;
+}
+
 // Display one pending tool request at a time, including the script being approved.
 async function showNextTool() {
   if (currentTool || !toolQueue.length || !turn) return;
@@ -519,6 +545,7 @@ async function showNextTool() {
     if (!turn.tab) throw new Error("The automation target is not an HTTP or HTTPS page.");
     const tab = await browser.tabs.get(turn.tab.id);
     if (currentTool !== request || turn?.id !== request.id) return;
+    if (tab.windowId !== sidebarWindowId || targetTab?.id !== tab.id) throw new Error("The automation tab is no longer in this window.");
     if (!/^https?:\/\//i.test(tab.url || "")) throw new Error("The selected tab is not an HTTP or HTTPS page.");
     // Bind each request to the tab's current page, including after script navigation.
     turn.tab = { id: tab.id, url: tab.url };
@@ -526,12 +553,19 @@ async function showNextTool() {
     if (!args || typeof args !== "object" || Array.isArray(args) ||
         (request.name === "page_overview" && (Object.keys(args).some((key) => key !== "selector") || (args.selector !== undefined && (typeof args.selector !== "string" || args.selector.length > 2048)))) ||
         (request.name === "execute_script" && (typeof args.code !== "string" || !args.code.trim() || args.code.length > 100000)) ||
-        !["page_overview", "execute_script"].includes(request.name)) throw new Error("Invalid browser tool request.");
+        !["page_overview", "execute_script", "navigate"].includes(request.name)) throw new Error("Invalid browser tool request.");
+    if (request.name === "navigate") {
+      navigationUrl(args);
+      const frame = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
+      if (currentTool !== request || turn?.id !== request.id) return;
+      if (!frame || frame.url !== tab.url) throw new Error("The page changed while preparing navigation.");
+      request.documentId = frame.documentId;
+    }
     if (skipApproval.checked) {
       void executeTool(request, false);
       return;
     }
-    toolDescription.textContent = request.name === "page_overview" ?
+    toolDescription.textContent = request.name === "navigate" ? `Claude wants to navigate. ${navigationDescription(args)}.` : request.name === "page_overview" ?
       `Claude wants an overview of ${args.selector ? `the element matching ${args.selector}` : "the page"}.` :
       "Claude wants to run this JavaScript in the page. It can read and modify the page.";
     toolUrl.textContent = tab.url;
@@ -601,6 +635,106 @@ async function runPageOperation(tabId, operation) {
   }
 }
 
+// Navigation has its own lifecycle because replacing a document is the requested action.
+async function runNavigation(tab, request) {
+  const args = request.arguments;
+  const destination = navigationUrl(args);
+  const api = browser.webNavigation;
+  let started = false;
+  let pendingUrl = null;
+  let redirected = false;
+  let duplicateStart = false;
+  let committed = null;
+  let dispatched = false;
+  let interrupted = false;
+  let resolveNavigation;
+  let rejectNavigation;
+  const completed = new Promise((resolve) => { resolveNavigation = resolve; });
+  const failure = new Promise((_, reject) => { rejectNavigation = reject; });
+  const abort = (error) => { interrupted = true; rejectNavigation(error); };
+  const matches = (event) => dispatched && event.tabId === tab.id && event.frameId === 0;
+  const competing = () => abort(new Error("Another navigation interrupted the requested navigation. Inspect the current page before continuing."));
+  const before = (event) => {
+    if (!matches(event)) return;
+    if (committed || (!started && destination && event.url !== destination)) return competing();
+    if (started && event.url !== pendingUrl) redirected = true;
+    if (started && event.url === pendingUrl) duplicateStart = true;
+    started = true;
+    pendingUrl = event.url;
+  };
+  const commit = (event) => {
+    if (!matches(event)) return;
+    if (committed || !started || (redirected && !event.transitionQualifiers?.some((qualifier) => qualifier === "server_redirect" || qualifier === "client_redirect"))) return competing();
+    committed = event;
+  };
+  const sameDocument = (event) => {
+    if (!matches(event)) return;
+    if (committed) {
+      // A newly loaded document can update its history before all resources finish.
+      if (committed.documentId && event.documentId && committed.documentId !== event.documentId) return competing();
+      return;
+    }
+    if (args.action === "reload" || (destination && event.url !== destination) ||
+        (request.documentId && event.documentId && request.documentId !== event.documentId)) return competing();
+    resolveNavigation(event);
+  };
+  const complete = (event) => {
+    if (!matches(event) || !committed) return;
+    if (committed.documentId && event.documentId ? committed.documentId !== event.documentId : committed.url !== event.url) return competing();
+    resolveNavigation(event);
+  };
+  const failed = (event) => {
+    if (!matches(event) || !started) return;
+    // Firefox reports an aborted channel for the old URL when a redirect starts.
+    if (!committed && ((redirected && event.url !== pendingUrl) ||
+        (duplicateStart && /NS_BINDING_ABORTED|2152398850/.test(event.error || "") && event.documentId === request.documentId))) return;
+    abort(new Error(`Navigation failed: ${event.error || "Unknown browser error"}`));
+  };
+  const removed = (id) => { if (id === tab.id) abort(new Error("The automation tab closed during navigation.")); };
+  const detached = (id) => { if (id === tab.id) abort(new Error("The automation tab moved during navigation.")); };
+  const cancel = () => abort(new Error("Navigation was cancelled and may continue in Firefox."));
+  const listeners = [
+    [api.onBeforeNavigate, before], [api.onCommitted, commit], [api.onCompleted, complete],
+    [api.onErrorOccurred, failed], [api.onHistoryStateUpdated, sameDocument], [api.onReferenceFragmentUpdated, sameDocument],
+    [browser.tabs.onRemoved, removed], [browser.tabs.onDetached, detached],
+  ];
+  const timeout = Math.min(PAGE_TOOL_TIMEOUT_MS, Math.max(0, (request.expiresAt || Infinity) - Date.now()));
+  const timer = setTimeout(() => abort(new Error("Navigation timed out and may continue in Firefox.")), timeout);
+  cancelPageOperation = cancel;
+  try {
+    for (const [event, listener] of listeners) event.addListener(listener);
+    const action = async () => {
+      const current = await browser.tabs.get(tab.id);
+      const frame = await api.getFrame({ tabId: tab.id, frameId: 0 });
+      if (interrupted || currentTool !== request || turn?.id !== request.id) throw new Error("Navigation was cancelled.");
+      if (current.windowId !== sidebarWindowId || current.url !== tab.url || !frame || frame.url !== tab.url ||
+          (request.documentId && frame.documentId !== request.documentId)) throw new Error("The page changed before navigation.");
+      if (request.expiresAt && Date.now() >= request.expiresAt) throw new Error("The navigation request expired.");
+      if (args.action === "goto" && destination === current.url && current.status === "complete") {
+        resolveNavigation(frame);
+        return;
+      }
+      dispatched = true;
+      request.navigationDispatched = true;
+      if (args.action === "goto") await browser.tabs.update(tab.id, { url: destination });
+      else if (args.action === "back") await browser.tabs.goBack(tab.id);
+      else if (args.action === "forward") await browser.tabs.goForward(tab.id);
+      else await browser.tabs.reload(tab.id);
+    };
+    const [, finished] = await Promise.race([Promise.all([action(), completed]), failure]);
+    const current = await browser.tabs.get(tab.id);
+    const frame = await api.getFrame({ tabId: tab.id, frameId: 0 });
+    if (interrupted || !frame || (finished.documentId && frame.documentId !== finished.documentId) ||
+        (!finished.documentId && frame.url !== finished.url)) throw new Error("The page changed after navigation. Inspect the current page before continuing.");
+    if (current.windowId !== sidebarWindowId || targetTab?.id !== tab.id) throw new Error("The automation tab moved during navigation.");
+    return { status: "complete", url: (current.url || "").slice(0, 10000), title: (current.title || "").slice(0, 2000) };
+  } finally {
+    clearTimeout(timer);
+    for (const [event, listener] of listeners) event.removeListener(listener);
+    if (cancelPageOperation === cancel) cancelPageOperation = null;
+  }
+}
+
 // Run a validated tool request and report its result to Claude.
 async function executeTool(request, mayRequestPermission) {
   if (!request || !turn?.tab || currentTool !== request) return;
@@ -621,7 +755,13 @@ async function executeTool(request, mayRequestPermission) {
     if (currentTool !== request || turn?.id !== request.id) return;
     const current = await browser.tabs.get(tab.id);
     if (currentTool !== request || turn?.id !== request.id) return;
-    if (current.url !== tab.url) throw new Error("The selected tab navigated before the operation was approved.");
+    if (current.windowId !== sidebarWindowId || targetTab?.id !== tab.id || current.url !== tab.url) throw new Error("The selected tab navigated or moved before the operation was approved.");
+    if (request.expiresAt && Date.now() >= request.expiresAt) throw new Error("The tool request expired.");
+    if (request.name === "navigate") {
+      const result = await runNavigation(tab, request);
+      answerTool(request, true, JSON.stringify(result));
+      return;
+    }
     let result;
     if (request.name === "page_overview") {
       // Summarize the page in the tab's isolated content context.
@@ -656,7 +796,10 @@ async function executeTool(request, mayRequestPermission) {
     }
     answerTool(request, true, request.name === "page_overview" && typeof value === "string" ? value : JSON.stringify(value === undefined ? null : value));
   } catch (error) {
-    answerTool(request, false, error.message || String(error));
+    if (request.name === "navigate") {
+      const current = await browser.tabs.get(tab.id).catch(() => null);
+      answerTool(request, false, JSON.stringify({ status: "failed", error: error.message || String(error), url: current?.url?.slice(0, 10000), title: current?.title?.slice(0, 2000) }));
+    } else answerTool(request, false, error.message || String(error));
   } finally {
     if (currentTool === request) finishTool();
   }

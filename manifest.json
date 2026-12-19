@@ -44,7 +44,8 @@
     "storage",
     "sessions",
     "tabs",
-    "scripting"
+    "scripting",
+    "webNavigation"
   ],
   "optional_permissions": [
     "userScripts"

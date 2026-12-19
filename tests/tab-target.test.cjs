@@ -39,11 +39,18 @@ const windowValues = new Map();
 const tabValues = new Map();
 const storage = new Map();
 const activated = event(), updated = event(), removed = event(), detached = event();
+const navigationEvents = {
+  onBeforeNavigate: event(), onCommitted: event(), onCompleted: event(),
+  onErrorOccurred: event(), onHistoryStateUpdated: event(), onReferenceFragmentUpdated: event(),
+  async getFrame({ tabId }) { const tab = tabs.get(tabId); return { url: tab.url, documentId: tab.documentId || "initial" }; },
+};
+const navigationCalls = [];
 const sent = [];
 let portMessages;
 let port;
 const clone = (tab) => ({ ...tab });
 const browser = {
+  webNavigation: navigationEvents,
   windows: { async getCurrent() { return { id: 8 }; } },
   sessions: {
     async getWindowValue(id, key) { return windowValues.get(key); },
@@ -55,7 +62,10 @@ const browser = {
     onActivated: activated, onUpdated: updated, onRemoved: removed, onDetached: detached,
     async query({ windowId, active }) { return [...tabs.values()].filter((tab) => tab.windowId === windowId && (active === undefined || tab.active === active)).map(clone); },
     async get(id) { if (!tabs.has(id)) throw new Error('Tab closed'); return clone(tabs.get(id)); },
-    async update(id) { for (const tab of tabs.values()) tab.active = tab.id === id; activated.emit({ windowId: 8, tabId: id }); return clone(tabs.get(id)); },
+    async goBack(id) { navigationCalls.push({ id, action: "back" }); },
+    async goForward(id) { navigationCalls.push({ id, action: "forward" }); },
+    async reload(id) { navigationCalls.push({ id, action: "reload" }); },
+    async update(id, options) { if (options?.url) { navigationCalls.push({ id, action: "goto", url: options.url }); return clone(tabs.get(id)); } for (const tab of tabs.values()) tab.active = tab.id === id; activated.emit({ windowId: 8, tabId: id }); return clone(tabs.get(id)); },
   },
   storage: { local: {
     async get(key) { return { [key]: storage.get(key) }; },
@@ -70,7 +80,7 @@ const browser = {
 const markdown = () => ({ renderer: { rules: {} }, utils: { escapeHtml: (s) => s }, render: (s) => s });
 let acceleratePageTimeout = false;
 const context = vm.createContext({
-  browser, console, crypto: { randomUUID }, TextEncoder,
+  browser, console, crypto: { randomUUID }, TextEncoder, URL,
   async fetch() { return { ok: true, async json() { return { version: protocolVersion }; } }; },
   setTimeout(fn, delay) { return setTimeout(fn, acceleratePageTimeout && delay === 30000 ? 20 : delay); }, clearTimeout,
   document: { querySelector: get, createElement: element },
@@ -146,6 +156,82 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.match(sent.find((m) => m.type === 'tool_response' && m.requestId === 'tool-5')?.text, /did not finish within 30 seconds/i);
   assert.equal(value('currentTool'), null, 'a stalled browser operation must not block the queue');
   acceleratePageTimeout = false;
+  const navigationRequest = async (id, args) => {
+    portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: id, name: 'navigate', arguments: args });
+    await flush();
+  };
+  const navResult = (id) => sent.find((m) => m.type === 'tool_response' && m.requestId === id);
+  const navEvent = (name, url, documentId = 'initial', extra = {}) => navigationEvents[name].emit({ tabId: 2, frameId: 0, url, documentId, ...extra });
+  get('#skip-approval').checked = false;
+  await navigationRequest('nav-goto', { action: 'goto', url: 'https://second.test/redirect' });
+  assert.match(get('#tool-description').textContent, /redirect/);
+  assert.equal(navigationCalls.length, 0, 'navigation waits for approval');
+  get('#tool-allow').dispatch('click');
+  await flush();
+  assert.deepEqual(navigationCalls.at(-1), { id: 2, action: 'goto', url: 'https://second.test/redirect' });
+  navEvent('onCompleted', tabs.get(2).url);
+  await flush();
+  assert.equal(navResult('nav-goto'), undefined, 'old document completion is ignored');
+  navEvent('onBeforeNavigate', 'https://second.test/redirect');
+  navEvent('onBeforeNavigate', 'https://second.test/final');
+  navEvent('onErrorOccurred', 'https://second.test/redirect', 'initial', { error: 'NS_BINDING_ABORTED' });
+  navEvent('onCommitted', 'https://second.test/final', 'nav-doc', { transitionQualifiers: ['server_redirect'] });
+  Object.assign(tabs.get(2), { url: 'https://second.test/final', title: 'Destination', documentId: 'nav-doc' });
+  navEvent('onCompleted', 'https://second.test/final', 'nav-doc');
+  await flush();
+  assert.deepEqual(JSON.parse(navResult('nav-goto').text), { status: 'complete', url: 'https://second.test/final', title: 'Destination' });
+  assert.equal(tabs.get(1).active, true, 'navigation does not activate the automation tab');
+  get('#skip-approval').checked = true;
+  await navigationRequest('nav-back', { action: 'back' });
+  assert.deepEqual(navigationCalls.at(-1), { id: 2, action: 'back' });
+  navEvent('onBeforeNavigate', 'https://second.test/');
+  navEvent('onCommitted', 'https://second.test/', 'back-doc');
+  Object.assign(tabs.get(2), { url: 'https://second.test/', documentId: 'back-doc' });
+  navEvent('onCompleted', 'https://second.test/', 'back-doc');
+  await flush();
+  assert.equal(navResult('nav-back').ok, true);
+  await navigationRequest('nav-forward', { action: 'forward' });
+  assert.equal(navigationCalls.at(-1).action, 'forward');
+  tabs.get(2).url = 'https://second.test/#next';
+  navEvent('onReferenceFragmentUpdated', tabs.get(2).url, 'back-doc');
+  await flush();
+  assert.equal(navResult('nav-forward').ok, true);
+  await navigationRequest('nav-reload', { action: 'reload' });
+  navEvent('onBeforeNavigate', tabs.get(2).url);
+  navEvent('onErrorOccurred', tabs.get(2).url, 'back-doc', { error: 'NS_ERROR_FAILURE' });
+  await flush();
+  assert.match(navResult('nav-reload').text, /NS_ERROR_FAILURE/);
+  await navigationRequest('nav-invalid', { action: 'goto', url: 'file:///etc/passwd' });
+  assert.equal(navResult('nav-invalid').ok, false);
+  await navigationRequest('nav-competing', { action: 'goto', url: 'https://second.test/a' });
+  navEvent('onBeforeNavigate', 'https://second.test/a');
+  navEvent('onBeforeNavigate', 'https://second.test/b');
+  navEvent('onCommitted', 'https://second.test/b', 'user-doc');
+  await flush();
+  assert.match(navResult('nav-competing').text, /Another navigation/);
+  acceleratePageTimeout = true;
+  await navigationRequest('nav-timeout', { action: 'reload' });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await flush();
+  assert.match(navResult('nav-timeout').text, /timed out/);
+  acceleratePageTimeout = false;
+  await navigationRequest('nav-cancel', { action: 'reload' });
+  portMessages.emit({ type: 'tool_cancelled', id: value('turn.id'), requestId: 'nav-cancel' });
+  await flush();
+  assert.equal(navResult('nav-cancel'), undefined);
+  assert.equal(value('currentTool'), null);
+  // A missing history entry is reported if the browser refuses the command.
+  const realBack = browser.tabs.goBack;
+  browser.tabs.goBack = async () => { throw new Error('No history entry'); };
+  await navigationRequest('nav-empty-history', { action: 'back' });
+  assert.match(navResult('nav-empty-history').text, /No history entry/);
+  browser.tabs.goBack = realBack;
+  get('#skip-approval').checked = false;
+  await navigationRequest('nav-stale', { action: 'reload' });
+  tabs.get(2).documentId = 'changed-document';
+  get('#tool-allow').dispatch('click');
+  await flush();
+  assert.match(navResult('nav-stale').text, /page changed/i);
   get('#skip-approval').checked = false;
   portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-6', name: 'page_overview', arguments: {}, expiresAt: Date.now() + 100 });
   await flush();

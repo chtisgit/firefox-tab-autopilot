@@ -52,7 +52,7 @@ const bridge = net.createServer((socket) => {
     let request;
     try { request = JSON.parse(buffer.slice(0, end)); } catch { return socket.destroy(); }
     if (request.token !== token || !active || typeof request.id !== "string" || request.id.length > 100 ||
-        !["page_overview", "execute_script"].includes(request.name) || !request.arguments ||
+        !["page_overview", "execute_script", "navigate"].includes(request.name) || !request.arguments ||
         typeof request.arguments !== "object" || Array.isArray(request.arguments) || toolRequests.has(request.id)) {
       return socket.end(JSON.stringify({ ok: false, text: "Invalid or inactive browser tool request." }) + "\n");
     }
@@ -180,7 +180,7 @@ async function startChat(message) {
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--model", model, "--effort", effort, "--tools", "", "--no-chrome",
     "--strict-mcp-config", "--mcp-config", mcpConfigPath,
-    "--allowedTools", "mcp__firefox__page_overview,mcp__firefox__execute_script",
+    "--allowedTools", "mcp__firefox__page_overview,mcp__firefox__execute_script,mcp__firefox__navigate",
     "--settings", '{"disableAllHooks":true}', "--disable-slash-commands"];
   if (sessionId) args.push("--resume", sessionId);
   const env = { ...process.env };

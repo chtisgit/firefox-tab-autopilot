@@ -12,7 +12,7 @@ The extension uses your existing Claude Code sign-in through a small JavaScript 
 
 - **Chat while you browse.** Responses stream into the sidebar with Markdown formatting. Choose a model and effort before your first message, and press **Ctrl+Enter** to send.
 - **Get the lay of the land.** Claude can request a page overview with important regions, headings, links, text previews, and CSS selectors.
-- **Work with the page.** Claude can run JavaScript in the selected page and receive its return value and console output. Scripts can read and modify the page.
+- **Work with the page.** Claude can run JavaScript in the selected page and receive its return value and console output. Scripts can read and modify the page. Claude can also navigate the selected tab, reload it, and move through its history using a dedicated navigation tool.
 - **Choose when to grant access.** Approve each browser operation or enable **Don't ask for permission** to skip confirmation prompts. Tool calls appear in the chat with details you can open.
 - **Pick up where you left off.** Each Firefox window has its own saved conversation, model, and effort. Reopening its sidebar restores the transcript and resumes the Claude Code session.
 - **Start fresh.** **New chat** clears that window's conversation, unlocks model and effort selection, and gives the helper a fresh session and working directory.
@@ -71,7 +71,7 @@ Firefox sidebar  ── native messaging ──>  JavaScript helper  ── stdi
                                     private MCP bridge
 ```
 
-The helper streams Claude's replies to Firefox and resumes the CLI session for subsequent messages. Claude Code's built-in tools are disabled; the private MCP bridge exposes the page overview and script tools. Prompts are sent over standard input, with a 16 MiB UTF-8 limit; Claude's own context limits may be lower.
+The helper streams Claude's replies to Firefox and resumes the CLI session for subsequent messages. Claude Code's built-in tools are disabled; the private MCP bridge exposes page overview, script execution and navigation tools. Prompts are sent over standard input, with a 16 MiB UTF-8 limit; Claude's own context limits may be lower.
 
 Firefox stores the visible transcript and tool-call details locally, associated with the window. Firefox's window session restoration can restore this association when a closed window is restored; a newly created window starts its own conversation. Claude Code maintains its own session history, so the helper sends only new prompts when resuming. Each conversation has a private working directory under `.local/share/firefox-tab-autopilot/conversations/` in your home directory that survives helper shutdown and is removed when a new chat replaces it. If the sidebar closes during a response, the interrupted turn is marked in the restored chat. Firefox storage and Claude's session history can contain page data and are not encrypted by this extension.
 
