@@ -71,10 +71,11 @@ def exercise(runtime, home, request, response):
         write(process, {"type":"chat_chunk","id":"turn","index":0,"text":prompt})
         write(process, {"type":"chat_end","id":"turn","chunks":1})
         assert read(process)["type"] == "chat_started"
-        tool = read(process)
-        assert tool["type"] == "tool_request" and tool["name"] == request["name"]
-        assert tool["arguments"] == request["arguments"]
-        write(process, {"type":"tool_response","id":"turn","requestId":tool["requestId"],**response})
+        if response is not None:
+            tool = read(process)
+            assert tool["type"] == "tool_request" and tool["name"] == request["name"]
+            assert tool["arguments"] == request["arguments"]
+            write(process, {"type":"tool_response","id":"turn","requestId":tool["requestId"],**response})
         chunks = []
         while True:
             result = read(process)
@@ -102,4 +103,8 @@ for runtime in filter(None, (shutil.which("node"), shutil.which("bun"))):
         assert result == {"isError":False,"content":[{"type":"text","text":"Screenshot"},{"type":"image","mimeType":"image/jpeg","data":image["data"]}]}
         result = exercise(runtime, Path(directory), {"name":"take_screenshot","arguments":{}}, {"ok":True,"text":"Screenshot","image":{**image,"mimeType":"image/svg+xml"}})
         assert result["isError"] and "Invalid browser tool response" in result["content"][0]["text"]
-        print(f"{runtime}: navigation and screenshot tool discovery, relay, validation and typed MCP responses passed")
+        result = exercise(runtime, Path(directory), {"name":"execute_script","arguments":{"code":"return 1;","highlightSelectors":["#search",".button"]}}, {"ok":True,"text":"1"})
+        assert result["content"] == [{"type":"text","text":"1"}]
+        result = exercise(runtime, Path(directory), {"name":"execute_script","arguments":{"code":"return 1;","highlightSelectors":[42]}}, None)
+        assert result["isError"] and "Invalid or inactive browser tool request" in result["content"][0]["text"]
+        print(f"{runtime}: navigation, screenshot and highlighted script tool discovery, relay and validation passed")

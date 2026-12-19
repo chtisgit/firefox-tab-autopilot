@@ -13,7 +13,7 @@ The extension uses your existing Claude Code sign-in through a small JavaScript 
 - **Chat while you browse.** Responses stream into the sidebar with Markdown formatting. Choose a model and effort before your first message, and press **Ctrl+Enter** to send.
 - **Get the lay of the land.** Claude can request a page overview with important regions, headings, links, text previews, and CSS selectors.
 - **Work with the page.** Claude can run JavaScript in the selected page and receive its return value and console output. Scripts can read and modify the page. Claude can capture screenshots of the viewport or a selected element for visual inspection. Claude can also navigate the selected tab, reload it, and move through its history using a dedicated navigation tool.
-- **Choose when to grant access.** Approve each browser operation or enable **Don't ask for permission** to skip confirmation prompts. Tool calls appear in the chat with details you can open.
+- **Choose when to grant access.** Approve each browser operation or enable **Don't ask for permission** to skip confirmation prompts. Tool calls appear in the chat with details you can open. An amber border indicates page-tool activity on the automation tab, and Claude can highlight elements involved in its scripts.
 - **Pick up where you left off.** Each Firefox window has its own saved conversation, model, and effort. Reopening its sidebar restores the transcript and resumes the Claude Code session.
 - **Start fresh.** **New chat** clears that window's conversation, unlocks model and effort selection, and gives the helper a fresh session and working directory.
 
@@ -87,6 +87,7 @@ The shared protocol version in `native-host/protocol-version.json` is independen
 | --- | --- |
 | `sidepanel.html`, `sidebar.js`, `sidebar.css` | Sidebar interface, chat, approvals, and browser tool handling |
 | `page-overview.js` | Page outline injected into the selected tab |
+| `page-indicator.js` | Isolated visual feedback and element outlines |
 | `background.js` | Firefox background script and native messaging connection |
 | `native-host/` | JavaScript helper and MCP bridge |
 | `installer/linux/` | Linux installer and uninstaller |

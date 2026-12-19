@@ -50,6 +50,7 @@ let toolQueue = [];
 let currentTool = null;
 let toolPhase = null;
 let cancelPageOperation = null;
+let toolIndicator = null;
 let toolCountdownTimer = null;
 let connection;
 let handshakeTimer;
@@ -274,8 +275,12 @@ goToTarget.addEventListener("click", () => {
   if (targetTab) void browser.tabs.update(targetTab.id, { active: true }).catch(() => refreshTarget());
 });
 browser.tabs.onActivated.addListener((info) => { if (info.windowId === sidebarWindowId) void refreshTarget().catch(console.error); });
-browser.tabs.onUpdated.addListener((id) => { if (id === targetTab?.id || id === activeTab?.id) void refreshTarget().catch(console.error); });
+browser.tabs.onUpdated.addListener((id, change) => {
+  if (id === toolIndicator?.tabId && (change.url || change.status === "loading")) stopToolIndicator();
+  if (id === targetTab?.id || id === activeTab?.id) void refreshTarget().catch(console.error);
+});
 browser.tabs.onRemoved.addListener((id) => {
+  if (id === toolIndicator?.tabId) stopToolIndicator();
   if (id === targetTab?.id) {
     targetTab = null;
     void browser.sessions.setWindowValue(sidebarWindowId, TARGET_WINDOW_KEY, "none").catch(console.error);
@@ -283,6 +288,7 @@ browser.tabs.onRemoved.addListener((id) => {
   void refreshTarget().catch(console.error);
 });
 browser.tabs.onDetached.addListener((id, info) => {
+  if (id === toolIndicator?.tabId) stopToolIndicator();
   if (info.oldWindowId === sidebarWindowId && id === targetTab?.id) {
     targetTab = null;
     void browser.sessions.setWindowValue(sidebarWindowId, TARGET_WINDOW_KEY, "none").catch(console.error);
@@ -329,6 +335,7 @@ function addToolEntry(request, ok, result, pageUrl, saved = null, image = null) 
     toolDetailsOperationLabel.textContent = isScreenshot ? "Capture area" : isNavigation ? "Requested navigation" : isScript ? "Script" : "Overview scope";
     toolDetailsOperation.textContent = isNavigation ? navigationDescription(request.arguments) : isScript ? (request.arguments?.code || "No script provided") :
       (request.arguments?.selector ? `CSS selector: ${request.arguments.selector}` : isScreenshot ? "Visible viewport" : "Whole page");
+    if (isScript && request.arguments?.highlightSelectors?.length) toolDetailsOperation.textContent += `\n\nRequested highlighting:\n${request.arguments.highlightSelectors.join("\n")}`;
     toolDetailsOutcome.textContent = ok ? "Completed" : "Not completed";
     // Format complete JSON for readability; truncated output and errors stay as sent.
     try { toolDetailsOutput.textContent = JSON.stringify(JSON.parse(result), null, 2); }
@@ -371,6 +378,7 @@ async function initializeHelperLink() {
 
 // Connect a sidebar to its helper and handle streamed chat events.
 function connect() {
+  stopToolIndicator();
   clearTimeout(handshakeTimer);
   connection?.disconnect();
   lastSuccessfulTabId = undefined;
@@ -396,6 +404,7 @@ function connect() {
       stopToolCountdown();
       cancelPageOperation?.();
       cancelPageOperation = null;
+      stopToolIndicator();
       currentTool = null;
       toolPhase = null;
       toolQueue = [];
@@ -504,6 +513,7 @@ function connect() {
         stopToolCountdown();
         cancelPageOperation?.();
         cancelPageOperation = null;
+        stopToolIndicator();
         currentTool = null;
         toolPhase = null;
         toolQueue = [];
@@ -520,6 +530,7 @@ function connect() {
         stopToolCountdown();
         cancelPageOperation?.();
         cancelPageOperation = null;
+        stopToolIndicator();
         currentTool = null;
         toolPhase = null;
         toolQueue = [];
@@ -550,7 +561,7 @@ function startToolCountdown(request) {
     const seconds = Math.ceil(remaining / 1000);
     toolCountdownTime.textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
     if (remaining > 0) toolCountdownTimer = setTimeout(update, Math.min(remaining, 1000));
-    else { toolAllow.disabled = true; toolDeny.disabled = true; toolCountdownTimer = null; }
+    else { toolAllow.disabled = true; toolDeny.disabled = true; toolCountdownTimer = null; stopToolIndicator(); }
   };
   update();
 }
@@ -616,15 +627,16 @@ async function showNextTool() {
     const args = request.arguments;
     if (!args || typeof args !== "object" || Array.isArray(args) ||
         (["page_overview", "take_screenshot"].includes(request.name) && (Object.keys(args).some((key) => key !== "selector") || (args.selector !== undefined && (typeof args.selector !== "string" || args.selector.length > 2048)))) ||
-        (request.name === "execute_script" && (typeof args.code !== "string" || !args.code.trim() || args.code.length > 100000)) ||
+        (request.name === "execute_script" && (typeof args.code !== "string" || !args.code.trim() || args.code.length > 100000 ||
+          Object.keys(args).some(key => key !== "code" && key !== "highlightSelectors") ||
+          (args.highlightSelectors !== undefined && (!Array.isArray(args.highlightSelectors) || args.highlightSelectors.length > 10 ||
+            args.highlightSelectors.some(selector => typeof selector !== "string" || !selector.trim() || selector.length > 2048))))) ||
         !["page_overview", "execute_script", "navigate", "take_screenshot"].includes(request.name)) throw new Error("Invalid browser tool request.");
-    if (request.name === "navigate" || request.name === "take_screenshot") {
-      if (request.name === "navigate") navigationUrl(args);
-      const frame = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
-      if (currentTool !== request || turn?.id !== request.id) return;
-      if (!frame || frame.url !== tab.url) throw new Error("The page changed while preparing the tool.");
-      request.documentId = frame.documentId;
-    }
+    if (request.name === "navigate") navigationUrl(args);
+    const frame = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 }).catch(() => null);
+    if (currentTool !== request || turn?.id !== request.id) return;
+    if (frame && frame.url === tab.url) request.documentId = frame.documentId;
+    else if (request.name === "navigate" || request.name === "take_screenshot") throw new Error("The page changed while preparing the tool.");
     if (request.name === "take_screenshot") {
       request.needsCapturePermission = !await browser.permissions.contains(CAPTURE_PERMISSION);
       if (currentTool !== request || turn?.id !== request.id) return;
@@ -641,6 +653,7 @@ async function showNextTool() {
     toolUrl.textContent = tab.url;
     toolCode.hidden = request.name !== "execute_script";
     toolCode.textContent = request.name === "execute_script" ? args.code : "";
+    if (request.name === "execute_script" && args.highlightSelectors?.length) toolDescription.textContent += ` Requested highlights: ${args.highlightSelectors.join(", ")}.`;
     toolAllow.disabled = false;
     toolDeny.disabled = false;
     approval.hidden = false;
@@ -648,9 +661,11 @@ async function showNextTool() {
     toolPhase = "Waiting for page approval…";
     updateComposer();
     toolDeny.focus();
+    void updateToolIndicator(request, "waiting");
   } catch (error) {
     if (currentTool === request) {
       answerTool(request, false, error.message);
+      stopToolIndicator();
       currentTool = null;
       toolPhase = null;
       updateComposer();
@@ -665,6 +680,7 @@ function finishTool() {
   cancelPageOperation?.();
   cancelPageOperation = null;
   approval.hidden = true;
+  stopToolIndicator();
   currentTool = null;
   toolPhase = null;
   updateComposer();
@@ -676,6 +692,66 @@ toolDeny.addEventListener("click", () => {
   answerTool(currentTool, false, "The user denied page access.");
   finishTool();
 });
+
+// A tab port ties the visual overlay to the sidebar and the document lifetime.
+function stopToolIndicator() {
+  const operation = toolIndicator;
+  toolIndicator = null;
+  if (!operation) return;
+  operation.pending?.resolve(false);
+  try { operation.port?.disconnect(); } catch (_) {}
+}
+
+async function connectToolIndicator(operation, tab) {
+  const current = await browser.tabs.get(tab.id);
+  const frame = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
+  if (toolIndicator !== operation || currentTool !== operation.request || current.windowId !== sidebarWindowId ||
+      current.url !== tab.url || !frame || frame.url !== tab.url ||
+      (operation.request.documentId && frame.documentId !== operation.request.documentId)) return null;
+  await browser.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: ["page-indicator.js"] });
+  if (toolIndicator !== operation || currentTool !== operation.request) return null;
+  const after = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
+  if (toolIndicator !== operation || currentTool !== operation.request || !after || after.url !== frame.url ||
+      (frame.documentId && after.documentId !== frame.documentId)) return null;
+  const port = browser.tabs.connect(tab.id, { name: "tab-autopilot-indicator", ...(frame.documentId ? { documentId: frame.documentId } : { frameId: 0 }) });
+  operation.port = port;
+  port.onDisconnect.addListener(() => { if (toolIndicator === operation) stopToolIndicator(); });
+  port.onMessage.addListener((message) => {
+    if (operation.pending && message?.sequence === operation.pending.sequence) operation.pending.resolve(message.ok === true);
+  });
+  return port;
+}
+
+async function updateToolIndicator(request, state, selectors = []) {
+  if (currentTool !== request || !turn?.tab) return false;
+  if (state === "hidden" && !toolIndicator) return true;
+  if (toolIndicator?.request !== request) {
+    stopToolIndicator();
+    const operation = { request, tabId: turn.tab.id, port: null, sequence: 0, pending: null };
+    toolIndicator = operation;
+    operation.ready = connectToolIndicator(operation, turn.tab).catch(() => null);
+  }
+  const operation = toolIndicator;
+  const sequence = ++operation.sequence;
+  let timer;
+  const acknowledgement = (async () => {
+    const port = await operation.ready;
+    if (!port || toolIndicator !== operation || currentTool !== request || sequence !== operation.sequence) return false;
+    operation.pending?.resolve(false);
+    return new Promise((resolve) => {
+      operation.pending = { sequence, resolve };
+      try { port.postMessage({ sequence, state, selectors, expiresAt: request.expiresAt }); }
+      catch (_) { resolve(false); }
+    });
+  })();
+  const result = await Promise.race([acknowledgement, new Promise(resolve => { timer = setTimeout(() => resolve(false), 750); })]);
+  clearTimeout(timer);
+  if (toolIndicator === operation && sequence === operation.sequence) {
+    operation.pending = null;
+    if (!result) stopToolIndicator();
+  }
+  return result;
+}
 
 // Stop waiting when navigation replaces the page or a browser operation never completes.
 async function runPageOperation(tabId, operation, timeoutMessage = "The page tool did not finish within 30 seconds. Its script may still be running in the page.") {
@@ -807,6 +883,7 @@ async function runNavigation(tab, request) {
 
 // Calculate the capture rectangle in the isolated page world, in page-relative CSS pixels.
 function screenshotGeometry(selector) {
+  globalThis.tabAutopilotIndicators?.hideAll();
   const size = { width: window.innerWidth, height: window.innerHeight, pixelRatio: window.devicePixelRatio || 1 };
   if (selector == null) return size;
   let elements;
@@ -877,6 +954,7 @@ async function executeTool(request, mayRequestPermission) {
   toolPhase = "Running page tool…";
   updateComposer();
   try {
+    if (request.expiresAt && Date.now() >= request.expiresAt) throw new Error("The tool request expired.");
     if (request.name === "take_screenshot" && request.needsCapturePermission) {
       if (!mayRequestPermission || !await browser.permissions.request(CAPTURE_PERMISSION)) throw new Error("Firefox screenshot permission was not granted.");
     }
@@ -895,10 +973,22 @@ async function executeTool(request, mayRequestPermission) {
     if (current.windowId !== sidebarWindowId || targetTab?.id !== tab.id || current.url !== tab.url) throw new Error("The selected tab navigated or moved before the operation was approved.");
     if (request.expiresAt && Date.now() >= request.expiresAt) throw new Error("The tool request expired.");
     if (request.name === "take_screenshot") {
+      const wasVisible = toolIndicator?.request === request;
+      await updateToolIndicator(request, "hidden");
+      if (currentTool !== request || turn?.id !== request.id) return;
       const image = await captureScreenshot(tab, request);
+      if (wasVisible && currentTool === request && turn?.id === request.id) await updateToolIndicator(request, "reading");
       answerTool(request, true, JSON.stringify({ width: image.width, height: image.height, mimeType: image.mimeType }), image);
       return;
     }
+    await updateToolIndicator(request, request.name === "page_overview" ? "reading" : "running", request.arguments.highlightSelectors || []);
+    if (currentTool !== request || turn?.id !== request.id) return;
+    const verified = await browser.tabs.get(tab.id);
+    const frame = request.documentId ? await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 }) : null;
+    if (currentTool !== request || turn?.id !== request.id) return;
+    if (verified.url !== tab.url || verified.windowId !== sidebarWindowId || targetTab?.id !== tab.id ||
+        (request.documentId && (frame?.documentId !== request.documentId || frame.url !== tab.url))) throw new Error("The page changed before the operation.");
+    if (request.expiresAt && Date.now() >= request.expiresAt) throw new Error("The tool request expired.");
     if (request.name === "navigate") {
       const result = await runNavigation(tab, request);
       answerTool(request, true, JSON.stringify(result));
@@ -1135,5 +1225,6 @@ async function initializeConversation() {
   }
 }
 toolDetails.addEventListener("close", () => { toolDetailsImage.hidden = true; toolDetailsImage.removeAttribute("src"); });
+window.addEventListener("pagehide", stopToolIndicator);
 void initializeHelperLink();
 void initializeConversation();

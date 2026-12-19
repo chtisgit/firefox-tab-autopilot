@@ -53,7 +53,10 @@ const bridge = net.createServer((socket) => {
     try { request = JSON.parse(buffer.slice(0, end)); } catch { return socket.destroy(); }
     if (request.token !== token || !active || typeof request.id !== "string" || request.id.length > 100 ||
         !["page_overview", "execute_script", "navigate", "take_screenshot"].includes(request.name) || !request.arguments ||
-        typeof request.arguments !== "object" || Array.isArray(request.arguments) || toolRequests.has(request.id)) {
+        typeof request.arguments !== "object" || Array.isArray(request.arguments) || toolRequests.has(request.id) ||
+        (request.name === "execute_script" && request.arguments.highlightSelectors !== undefined &&
+          (!Array.isArray(request.arguments.highlightSelectors) || request.arguments.highlightSelectors.length > 10 ||
+            request.arguments.highlightSelectors.some(selector => typeof selector !== "string" || !selector.trim() || selector.length > 2048)))) {
       return socket.end(JSON.stringify({ ok: false, text: "Invalid or inactive browser tool request." }) + "\n");
     }
     const relay = { type: "tool_request", id: active.id, requestId: request.id, name: request.name, arguments: request.arguments };
