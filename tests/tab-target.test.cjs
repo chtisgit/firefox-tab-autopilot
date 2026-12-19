@@ -52,7 +52,7 @@ function indicatorPort(id, options) {
     onMessage: event(), onDisconnect: event(), disconnected: false,
     postMessage(message) {
       indicatorMessages.push({ id, options, message });
-      instance.onMessage.emit({ sequence: message.sequence, ok: true });
+      instance.onMessage.emit({ sequence: message.sequence, ok: true, visibleHighlights });
     },
     disconnect() { if (!instance.disconnected) { instance.disconnected = true; instance.onDisconnect.emit(); } },
   };
@@ -103,6 +103,7 @@ const browser = {
 };
 let pageScripting;
 let failIndicator = false;
+let visibleHighlights = false;
 Object.defineProperty(browser, "scripting", {
   get() {
     return { executeScript(options) {
@@ -119,6 +120,7 @@ const context = vm.createContext({
   Image: class { async decode() {} naturalWidth = 100; naturalHeight = 50; },
   async fetch() { return { ok: true, async json() { return { version: protocolVersion }; } }; },
   setTimeout(fn, delay) { return setTimeout(fn, acceleratePageTimeout && delay === 2000 ? 5 : acceleratePageTimeout && delay === 30000 ? 20 : delay); }, clearTimeout,
+  setInterval(fn, delay) { const timer = setInterval(fn, delay); timer.unref(); return timer; }, clearInterval,
   document: { querySelector: get, createElement: element },
   window: { addEventListener() {}, markdownit: markdown, DOMPurify: { sanitize: (s) => s } },
   requestAnimationFrame(fn) { fn(); },
@@ -149,13 +151,15 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.equal(value('turn.tab.id'), 2, 'first prompt chooses the currently selected tab');
   assert.equal(get('.tab-target-summary').hidden, false, 'target is shown once selected');
   assert.match(sent.find((m) => m.type === 'chat_chunk').text, /second\.test/);
+  assert.equal(indicatorMessages.at(-1).message.state, 'running', 'working border begins with the prompt before any tool');
+  const firstIndicator = indicatorPorts.at(-1);
   let finishPageTool;
   browser.scripting = { executeScript() { return new Promise((resolve) => { finishPageTool = resolve; }); } };
   get('#skip-approval').checked = true;
   portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-1', name: 'page_overview', arguments: {} });
   await flush();
   assert.equal(get('#generation-label').textContent, 'Running page tool…');
-  assert.equal(indicatorMessages.at(-1).message.state, 'reading');
+  assert.equal(indicatorMessages.at(-1).message.state, 'running');
   assert.equal(indicatorMessages.at(-1).id, 2);
   await browser.tabs.update(1);
   await flush();
@@ -166,7 +170,7 @@ const value = (expression) => vm.runInContext(expression, context);
   await flush();
   assert.equal(sent.find((m) => m.type === 'tool_response' && m.requestId === 'tool-1')?.text, 'Page overview');
   assert.equal(get('#generation-label').textContent, 'Claude is generating…');
-  assert.equal(indicatorPorts.at(-1).disconnected, true, 'indicator removed when page overview finishes');
+  assert.equal(firstIndicator.disconnected, false, 'working border persists between tool calls');
   let finishScript;
   browser.userScripts = { execute() { return new Promise((resolve) => { finishScript = resolve; }); } };
   portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-2', name: 'execute_script', arguments: { code: 'location.href = "/next";' } });
@@ -177,33 +181,44 @@ const value = (expression) => vm.runInContext(expression, context);
   finishScript([{ result: '{"result":null,"logs":[]}' }]);
   await flush();
   assert.equal(sent.filter((m) => m.type === 'tool_response' && m.requestId === 'tool-2').length, 1, 'late results must be ignored');
+  assert.equal(firstIndicator.disconnected, true, 'navigation removes the old document border');
+  updated.emit(2, {status:'complete'}, clone(tabs.get(2)));
+  await flush();
+  assert.equal(indicatorPorts.at(-1).disconnected, false, 'working border returns on the new page');
   portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-3', name: 'execute_script', arguments: { code: 'return 1;' } });
   await flush();
   portMessages.emit({ type: 'tool_cancelled', id: value('turn.id'), requestId: 'tool-3' });
   await flush();
   assert.equal(value('currentTool'), null, 'an abandoned request must not block the queue');
-  assert.equal(indicatorPorts.at(-1).disconnected, true, 'cancellation disconnects visual feedback');
+  assert.equal(indicatorPorts.at(-1).disconnected, false, 'tool cancellation keeps the response border');
   assert.equal(sent.some((m) => m.type === 'tool_response' && m.requestId === 'tool-3'), false);
   get('#skip-approval').checked = false;
   portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'highlight', name: 'execute_script', arguments: { code: 'return 1;', highlightSelectors: ['#search', '.item'] } });
   await flush();
-  assert.equal(indicatorMessages.at(-1).message.state, 'waiting');
+  assert.equal(indicatorMessages.at(-1).message.state, 'running');
   assert.equal(indicatorMessages.at(-1).message.selectors.length, 0, 'selectors are not resolved before approval');
+  visibleHighlights = true;
   get('#tool-allow').dispatch('click');
   await flush();
   assert.equal(indicatorMessages.at(-1).message.state, 'running');
   assert.deepEqual(Array.from(indicatorMessages.at(-1).message.selectors), ['#search', '.item']);
+  await new Promise(resolve => setTimeout(resolve, 520));
+  visibleHighlights = false;
   finishScript([{ result: '{"result":1,"logs":[]}' }]);
   await flush();
-  assert.equal(indicatorPorts.at(-1).disconnected, true, 'script completion removes highlights');
+  assert.equal(indicatorPorts.at(-1).disconnected, false, 'script completion keeps the working border');
+  assert.equal(indicatorMessages.at(-1).message.selectors.length, 0, 'script completion removes highlights');
   get('#skip-approval').checked = true;
   failIndicator = true;
+  value("stopToolIndicator()");
   portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'highlight-unavailable', name: 'execute_script', arguments: { code: 'return 1;', highlightSelectors: ['#missing'] } });
   await flush();
   finishScript([{ result: '{"result":1,"logs":[]}' }]);
   await flush();
   assert.equal(sent.find(m => m.type === 'tool_response' && m.requestId === 'highlight-unavailable').ok, true, 'visual injection failure does not block the script');
   failIndicator = false;
+  updated.emit(2, {status:'complete'}, clone(tabs.get(2)));
+  await flush();
   portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: 'tool-4', name: 'page_overview', arguments: {} });
   await flush();
   finishPageTool([{ result: 'Next overview' }]);
@@ -215,7 +230,7 @@ const value = (expression) => vm.runInContext(expression, context);
   await flush();
   assert.match(sent.find((m) => m.type === 'tool_response' && m.requestId === 'tool-5')?.text, /did not finish within 30 seconds/i);
   assert.equal(value('currentTool'), null, 'a stalled browser operation must not block the queue');
-  assert.equal(indicatorPorts.at(-1).disconnected, true, 'timeout disconnects visual feedback');
+  assert.equal(indicatorPorts.at(-1).disconnected, false, 'tool timeout keeps response border');
   acceleratePageTimeout = false;
   const navigationRequest = async (id, args) => {
     portMessages.emit({ type: 'tool_request', id: value('turn.id'), requestId: id, name: 'navigate', arguments: args });
@@ -313,13 +328,14 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.equal(get('#tool-approval').hidden, false, 'optional all-sites permission requires a user gesture even with auto approval');
   assert.match(get('#tool-description').textContent, /all sites/);
   assert.equal(captureCount, 0);
-  assert.equal(indicatorMessages.at(-1).message.state, 'waiting');
+  assert.equal(indicatorMessages.at(-1).message.state, 'running');
   get('#tool-allow').dispatch('click');
   await flush();
   const shot = navResult('shot-permission');
   assert.equal(shot.ok, true);
   assert.ok(indicatorMessages.some(message => message.message.state === 'hidden'), 'capture hides the overlay');
-  assert.equal(indicatorPorts.at(-1).disconnected, true);
+  assert.equal(indicatorPorts.at(-1).disconnected, false);
+  assert.equal(indicatorMessages.at(-1).message.state, 'running', 'screenshot restores the working border');
   assert.equal(shot.image.mimeType, 'image/jpeg');
   assert.equal(shot.image.data, '/9j/AAAA');
   assert.equal(value('history.at(-1).image.data'), '/9j/AAAA');
@@ -352,6 +368,8 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.match(navResult('shot-navigation').text, /navigated/);
   completeCapture(captureResult);
   await flush();
+  updated.emit(2, {status:'complete'}, clone(tabs.get(2)));
+  await flush();
   assert.equal(sent.filter(m => m.requestId === 'shot-navigation' && m.type === 'tool_response').length, 1);
   browser.tabs.captureTab = realCapture;
   failImageStorage = true;
@@ -372,7 +390,7 @@ const value = (expression) => vm.runInContext(expression, context);
   await new Promise((resolve) => setTimeout(resolve, 120));
   assert.equal(get('#tool-countdown-time').textContent, '00:00');
   assert.equal(get('#tool-allow').disabled, true, 'approval cannot be granted after the deadline');
-  assert.equal(indicatorPorts.at(-1).disconnected, true, 'expired approval disconnects visual feedback');
+  assert.equal(indicatorPorts.at(-1).disconnected, false, 'expired approval keeps response border');
   portMessages.emit({ type: 'tool_cancelled', id: value('turn.id'), requestId: 'tool-6' });
   await flush();
   assert.equal(get('#tool-countdown').hidden, true, 'cancellation clears the countdown');
@@ -381,7 +399,7 @@ const value = (expression) => vm.runInContext(expression, context);
   assert.equal(get('#tool-countdown-time').textContent, '01:05', 'countdown is formatted in minutes and seconds');
   get('#tool-deny').dispatch('click');
   assert.equal(get('#tool-countdown').hidden, true, 'denial clears the countdown');
-  assert.equal(indicatorPorts.at(-1).disconnected, true, 'denial disconnects visual feedback');
+  assert.equal(indicatorPorts.at(-1).disconnected, false, 'denial keeps response border');
   assert.equal(get('#go-to-target').hidden, false);
   get('#go-to-target').dispatch('click');
   await flush();
@@ -390,6 +408,7 @@ const value = (expression) => vm.runInContext(expression, context);
   await flush();
   portMessages.emit({ type: 'chat_done', id: value('turn.id') });
   await flush();
+  assert.equal(indicatorPorts.at(-1).disconnected, true, 'response completion removes working border');
   get('#switch-target').dispatch('click');
   assert.equal(get('#switch-target-dialog').open, true, 'switch requires confirmation');
   get('#cancel-target').dispatch('click');

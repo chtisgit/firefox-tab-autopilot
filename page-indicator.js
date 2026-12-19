@@ -2,13 +2,12 @@
 (() => {
   if (globalThis.tabAutopilotIndicators) return;
   const connections = new Set();
-  const states = new Set(["waiting", "reading", "running", "hidden"]);
+  const states = new Set(["running", "hidden"]);
   const MAX_HIGHLIGHTS = 20;
   const style = `
     :host { pointer-events: none !important; }
     *, *::before, *::after { box-sizing: border-box; pointer-events: none !important; }
     .border { position: absolute; inset: 0; border: 3px solid #d99045; box-shadow: inset 0 0 12px #d9904540; border-radius: 6px; }
-    .border.reading { border-color: #d9904590; box-shadow: none; }
     .border.running { animation: autopilot-pulse 1.4s ease-in-out infinite; }
     @keyframes autopilot-pulse { 50% { border-color: #aa551d; box-shadow: inset 0 0 18px #d9904570; } }
     .highlight { position: absolute; border: 2px solid #d99045; border-radius: 4px; box-shadow: 0 0 0 2px #fff9; }
@@ -130,7 +129,14 @@
     }
 
     port.onMessage.addListener((message) => {
-      if (closed || !states.has(message?.state) || !Number.isSafeInteger(message.sequence)) return;
+      if (closed) return;
+      if (message?.renew === true) {
+        clearTimeout(expiration);
+        expiresAt = Date.now() + 120000;
+        expiration = setTimeout(close, 120000);
+        return;
+      }
+      if (!states.has(message?.state) || !Number.isSafeInteger(message.sequence)) return;
       clearTimeout(expiration);
       expiresAt = Math.min(Date.now() + 120000, message.expiresAt || Infinity);
       const remaining = expiresAt - Date.now();
@@ -154,7 +160,7 @@
           lastResolution = -Infinity;
           if (selectors.length) positionHighlights(performance.now());
         }
-        port.postMessage({ sequence: message.sequence, ok: true });
+        port.postMessage({ sequence: message.sequence, ok: true, visibleHighlights: highlighted.some(item => !item.outline.hidden) });
       } catch (_) {
         hide();
         try { port.postMessage({ sequence: message.sequence, ok: false }); } catch (_) {}

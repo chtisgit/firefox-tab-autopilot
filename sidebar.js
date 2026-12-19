@@ -51,6 +51,7 @@ let currentTool = null;
 let toolPhase = null;
 let cancelPageOperation = null;
 let toolIndicator = null;
+let indicatorHeartbeat = null;
 let toolCountdownTimer = null;
 let connection;
 let handshakeTimer;
@@ -276,7 +277,14 @@ goToTarget.addEventListener("click", () => {
 });
 browser.tabs.onActivated.addListener((info) => { if (info.windowId === sidebarWindowId) void refreshTarget().catch(console.error); });
 browser.tabs.onUpdated.addListener((id, change) => {
-  if (id === toolIndicator?.tabId && (change.url || change.status === "loading")) stopToolIndicator();
+  if (id === turn?.tab?.id) {
+    if (change.status === "loading") {
+      stopToolIndicator();
+      turn.indicatorSelectors = [];
+    } else if (change.status === "complete" || change.url) {
+      if (!toolIndicator && turn.indicatorStarted) void updateTurnIndicator(turn);
+    }
+  }
   if (id === targetTab?.id || id === activeTab?.id) void refreshTarget().catch(console.error);
 });
 browser.tabs.onRemoved.addListener((id) => {
@@ -561,7 +569,7 @@ function startToolCountdown(request) {
     const seconds = Math.ceil(remaining / 1000);
     toolCountdownTime.textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
     if (remaining > 0) toolCountdownTimer = setTimeout(update, Math.min(remaining, 1000));
-    else { toolAllow.disabled = true; toolDeny.disabled = true; toolCountdownTimer = null; stopToolIndicator(); }
+    else { toolAllow.disabled = true; toolDeny.disabled = true; toolCountdownTimer = null; }
   };
   update();
 }
@@ -661,11 +669,9 @@ async function showNextTool() {
     toolPhase = "Waiting for page approval…";
     updateComposer();
     toolDeny.focus();
-    void updateToolIndicator(request, "waiting");
   } catch (error) {
     if (currentTool === request) {
       answerTool(request, false, error.message);
-      stopToolIndicator();
       currentTool = null;
       toolPhase = null;
       updateComposer();
@@ -680,7 +686,11 @@ function finishTool() {
   cancelPageOperation?.();
   cancelPageOperation = null;
   approval.hidden = true;
-  stopToolIndicator();
+  if (turn && (turn.indicatorHidden || turn.indicatorSelectors?.length)) {
+    turn.indicatorHidden = false;
+    turn.indicatorSelectors = [];
+    void updateTurnIndicator(turn);
+  }
   currentTool = null;
   toolPhase = null;
   updateComposer();
@@ -693,54 +703,63 @@ toolDeny.addEventListener("click", () => {
   finishTool();
 });
 
-// A tab port ties the visual overlay to the sidebar and the document lifetime.
+// A tab port ties the working indicator to the current Claude turn and document.
 function stopToolIndicator() {
   const operation = toolIndicator;
   toolIndicator = null;
+  clearInterval(indicatorHeartbeat);
+  indicatorHeartbeat = null;
   if (!operation) return;
   operation.pending?.resolve(false);
   try { operation.port?.disconnect(); } catch (_) {}
 }
 
-async function connectToolIndicator(operation, tab) {
-  const current = await browser.tabs.get(tab.id);
-  const frame = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
-  if (toolIndicator !== operation || currentTool !== operation.request || current.windowId !== sidebarWindowId ||
-      current.url !== tab.url || !frame || frame.url !== tab.url ||
-      (operation.request.documentId && frame.documentId !== operation.request.documentId)) return null;
-  await browser.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: ["page-indicator.js"] });
-  if (toolIndicator !== operation || currentTool !== operation.request) return null;
-  const after = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
-  if (toolIndicator !== operation || currentTool !== operation.request || !after || after.url !== frame.url ||
+async function connectTurnIndicator(operation) {
+  const tabId = operation.tabId;
+  const current = await browser.tabs.get(tabId);
+  const frame = await browser.webNavigation.getFrame({ tabId, frameId: 0 });
+  if (toolIndicator !== operation || turn !== operation.owner || current.windowId !== sidebarWindowId ||
+      targetTab?.id !== tabId || current.status === "loading" || !/^https?:\/\//i.test(current.url || "") || !frame || frame.url !== current.url) return null;
+  await browser.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ["page-indicator.js"] });
+  if (toolIndicator !== operation || turn !== operation.owner) return null;
+  const after = await browser.webNavigation.getFrame({ tabId, frameId: 0 });
+  if (toolIndicator !== operation || turn !== operation.owner || !after || after.url !== frame.url ||
       (frame.documentId && after.documentId !== frame.documentId)) return null;
-  const port = browser.tabs.connect(tab.id, { name: "tab-autopilot-indicator", ...(frame.documentId ? { documentId: frame.documentId } : { frameId: 0 }) });
+  const port = browser.tabs.connect(tabId, { name: "tab-autopilot-indicator", ...(frame.documentId ? { documentId: frame.documentId } : { frameId: 0 }) });
   operation.port = port;
   port.onDisconnect.addListener(() => { if (toolIndicator === operation) stopToolIndicator(); });
   port.onMessage.addListener((message) => {
-    if (operation.pending && message?.sequence === operation.pending.sequence) operation.pending.resolve(message.ok === true);
+    if (operation.pending && message?.sequence === operation.pending.sequence) {
+      operation.pending.resolve(message.ok ? { visibleHighlights: message.visibleHighlights === true } : false);
+    }
   });
+  // Renew the content-side failsafe without recreating the border or outlines.
+  indicatorHeartbeat = setInterval(() => {
+    if (toolIndicator !== operation || turn !== operation.owner) return;
+    try { port.postMessage({ renew: true }); } catch (_) { stopToolIndicator(); }
+  }, 30000);
   return port;
 }
 
-async function updateToolIndicator(request, state, selectors = []) {
-  if (currentTool !== request || !turn?.tab) return false;
-  if (state === "hidden" && !toolIndicator) return true;
-  if (toolIndicator?.request !== request) {
+async function updateTurnIndicator(owner) {
+  if (turn !== owner || !owner?.tab || !owner.indicatorStarted) return false;
+  if (owner.indicatorHidden && !toolIndicator) return false;
+  if (toolIndicator?.owner !== owner) {
     stopToolIndicator();
-    const operation = { request, tabId: turn.tab.id, port: null, sequence: 0, pending: null };
+    const operation = { owner, tabId: owner.tab.id, port: null, sequence: 0, pending: null };
     toolIndicator = operation;
-    operation.ready = connectToolIndicator(operation, turn.tab).catch(() => null);
+    operation.ready = connectTurnIndicator(operation).catch(() => null);
   }
   const operation = toolIndicator;
   const sequence = ++operation.sequence;
   let timer;
   const acknowledgement = (async () => {
     const port = await operation.ready;
-    if (!port || toolIndicator !== operation || currentTool !== request || sequence !== operation.sequence) return false;
+    if (!port || toolIndicator !== operation || turn !== owner || sequence !== operation.sequence) return false;
     operation.pending?.resolve(false);
     return new Promise((resolve) => {
       operation.pending = { sequence, resolve };
-      try { port.postMessage({ sequence, state, selectors, expiresAt: request.expiresAt }); }
+      try { port.postMessage({ sequence, state: owner.indicatorHidden ? "hidden" : "running", selectors: owner.indicatorSelectors || [] }); }
       catch (_) { resolve(false); }
     });
   })();
@@ -990,15 +1009,20 @@ async function executeTool(request, mayRequestPermission) {
     if (current.windowId !== sidebarWindowId || targetTab?.id !== tab.id || current.url !== tab.url) throw new Error("The selected tab navigated or moved before the operation was approved.");
     if (request.expiresAt && Date.now() >= request.expiresAt) throw new Error("The tool request expired.");
     if (request.name === "take_screenshot") {
-      const wasVisible = toolIndicator?.request === request;
-      await updateToolIndicator(request, "hidden");
+      turn.indicatorHidden = true;
+      await updateTurnIndicator(turn);
       if (currentTool !== request || turn?.id !== request.id) return;
       const image = await captureScreenshot(tab, request);
-      if (wasVisible && currentTool === request && turn?.id === request.id) await updateToolIndicator(request, "reading");
       answerTool(request, true, JSON.stringify({ width: image.width, height: image.height, mimeType: image.mimeType }), image);
       return;
     }
-    await updateToolIndicator(request, request.name === "page_overview" ? "reading" : "running", request.arguments.highlightSelectors || []);
+    if (request.name === "execute_script" && request.arguments.highlightSelectors?.length) {
+      turn.indicatorSelectors = request.arguments.highlightSelectors;
+      const feedback = await updateTurnIndicator(turn);
+      if (feedback?.visibleHighlights && currentTool === request) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    }
     if (currentTool !== request || turn?.id !== request.id) return;
     const verified = await browser.tabs.get(tab.id);
     const frame = request.documentId ? await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 }) : null;
@@ -1148,6 +1172,8 @@ composer.addEventListener("submit", async (event) => {
     await saveConversation();
     if (turn !== thisTurn) return;
     sendPrompt(connection, id, outgoingPrompt, selectedModel, selectedEffort, outgoingBytes);
+    thisTurn.indicatorStarted = true;
+    void updateTurnIndicator(thisTurn);
     updateComposer();
   } catch (error) {
     try { connection.postMessage({ type: "chat_cancel", id }); } catch (_) {}
@@ -1158,6 +1184,7 @@ composer.addEventListener("submit", async (event) => {
     }
     message.value = prompt;
     setMessageText(output, `Could not send message: ${error.message}`, true);
+    stopToolIndicator();
     turn = null;
     updateComposer();
     void saveConversation().catch(() => {});
