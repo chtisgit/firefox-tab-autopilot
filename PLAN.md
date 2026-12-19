@@ -70,7 +70,7 @@ Choose the backend after a small proof of concept demonstrates the required inte
 
 ## Windows support
 
-The sidebar and most helper logic are cross-platform. A first experimental Windows PowerShell installer and offline test bundle are under `installer/windows/`; the Linux installer remains separate. A local `WINDOWS.md` can be included in the test bundle when available. A graphical installer, upgrade flow, and production Windows support require further implementation and testing:
+The sidebar and most helper logic are cross-platform. A first experimental Windows PowerShell installer and offline test bundle are under `installer/windows/`; the Linux installer remains separate. The offline bundle includes the tracked [Windows installation guide](installer/windows/README.md). A graphical installer, upgrade flow, and production Windows support require further implementation and testing:
 
 1. **Native host installation:** Generate a Windows launcher and native messaging manifest, and register the manifest under the current user's `Software\Mozilla\NativeMessagingHosts\tab_autopilot_helper` registry key. Preserve the extension ID in `allowed_extensions`, handle existing registrations safely, and document installation and removal. Firefox supports a batch launcher for native hosts; quote paths carefully, including paths with spaces and non-ASCII characters.
 2. **Private MCP bridge:** Test the existing filesystem Unix-domain socket approach with Bun on Windows using the included two-process probe. Windows supports Unix-domain sockets, but this runtime path is unverified. If it does not work reliably, evaluate unique Windows named pipes. Retain the per-helper authentication token, review access permissions, and test concurrent helpers and cleanup.

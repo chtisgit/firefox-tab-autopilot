@@ -22,41 +22,24 @@ The extension uses your existing Claude Code sign-in through a small JavaScript 
 ### Prerequisites
 
 - **Firefox 153 or later.** Running page scripts also requires Firefox's optional user-scripts permission.
-- An installed, signed-in **Claude Code CLI**. On Linux, the helper also requires **Node.js or Bun**; the experimental Windows installer supplies its own Bun.
-- **Python 3, Node.js and npm** to build the extension ZIP.
-- **Linux** for the standard native helper installer. Experimental Windows installer sources are in `installer/windows/`.
+- An installed, signed-in **Claude Code CLI**.
+- A local Tab Autopilot helper installed for your operating system.
 
-### 1. Register the helper and build the extension
+### 1. Install the helper and obtain the extension
 
-From the project directory, register the helper using either Node.js or Bun:
+Follow the installation guide for your operating system:
 
-```sh
-node installer/linux/install.js
-# Or: bun installer/linux/install.js
-```
+- [Linux](installer/linux/README.md)
+- [Windows (x64)](installer/windows/README.md)
 
-Then build the extension:
+Obtain the extension from the [releases page](https://github.com/chtisgit/firefox-tab-autopilot/releases) and use the helper from the same release. If you are building the extension from source, install Python 3, Node.js and npm, then run these commands from the project directory:
 
 ```sh
 npm ci
 ./build.sh
 ```
 
-`npm ci` installs the build dependencies; after that, run `./build.sh` again whenever you need a new ZIP.
-
-This copies the helper into `~/.config/firefox-tab-autopilot`, registers it with Firefox, and creates `tab-autopilot-test.zip`. The installed helper does not depend on the checkout.
-
-### Experimental Windows helper
-
-Install Claude Code separately in PowerShell with `irm https://claude.ai/install.ps1 | iex`, then sign in with `claude`. The Claude desktop app alone does not provide the CLI. Once this branch is published and the repository is publicly accessible, install the experimental helper in PowerShell with:
-
-```powershell
-irm https://raw.githubusercontent.com/chtisgit/firefox-tab-autopilot/windows/installer/windows/install.ps1 | iex
-```
-
-The installer downloads a single snapshot of the Windows branch and a pinned Bun Windows x64 release, verifies Bun's SHA-256 checksum, and installs for the current user under `%LOCALAPPDATA%\TabAutopilot`. It registers the helper with Firefox without changing the system PATH. The extension must use the same protocol version as the helper. This preview only supports a fresh install; to replace an existing test installation, first run `%LOCALAPPDATA%\TabAutopilot\uninstall.ps1` from PowerShell as `& "$env:LOCALAPPDATA\TabAutopilot\uninstall.ps1"`, then rerun the installer. The uninstaller leaves conversations and Claude Code in place.
-
-For an offline Windows test bundle, build the extension and run `python3 installer/windows/build-test-bundle.py --bun-archive /path/to/bun-windows-x64.zip` with the pinned Bun archive. The bundle contains the extension and helper from the current checkout.
+This creates `tab-autopilot-test.zip`. Run `./build.sh` again whenever you need a new ZIP.
 
 ### 2. Load it in Firefox
 
@@ -90,28 +73,13 @@ Firefox sidebar  ── native messaging ──>  JavaScript helper  ── stdi
 
 The helper streams Claude's replies to Firefox and resumes the CLI session for subsequent messages. Claude Code's built-in tools are disabled; the private MCP bridge exposes the page overview and script tools. Prompts are sent over standard input, with a 16 MiB UTF-8 limit; Claude's own context limits may be lower.
 
-Firefox stores the visible transcript and tool-call details locally, associated with the window. Firefox's window session restoration can restore this association when a closed window is restored; a newly created window starts its own conversation. Claude Code maintains its own session history, so the helper sends only new prompts when resuming. Each conversation has a private working directory under `~/.local/share/firefox-tab-autopilot/conversations/` that survives helper shutdown and is removed when a new chat replaces it. If the sidebar closes during a response, the interrupted turn is marked in the restored chat. Firefox storage and Claude's session history can contain page data and are not encrypted by this extension.
+Firefox stores the visible transcript and tool-call details locally, associated with the window. Firefox's window session restoration can restore this association when a closed window is restored; a newly created window starts its own conversation. Claude Code maintains its own session history, so the helper sends only new prompts when resuming. Each conversation has a private working directory under `.local/share/firefox-tab-autopilot/conversations/` in your home directory that survives helper shutdown and is removed when a new chat replaces it. If the sidebar closes during a response, the interrupted turn is marked in the restored chat. Firefox storage and Claude's session history can contain page data and are not encrypted by this extension.
 
-### The generated launcher
+### Helper compatibility
 
-`~/.config/firefox-tab-autopilot/launch-helper.sh` is generated by the installer alongside installed copies of the helper, MCP bridge, and uninstaller. It contains machine-specific absolute paths. The installer makes it executable and registers it with Firefox. Its contents look like this, with the actual paths substituted:
+The extension and helper check their protocol versions when connecting. If they differ, install the matching helper or extension using the platform guide above. Existing conversations are preserved.
 
-```sh
-#!/bin/sh
-exec '/absolute/path/to/node-or-bun' '/home/example/.config/firefox-tab-autopilot/tab-autopilot-helper.js' "$@"
-```
-
-The launcher records the absolute path of whichever runtime ran the installer, so Firefox can start the helper even when that runtime is not on Firefox's `PATH`. Re-run the installer if the runtime path changes, to switch between Node.js and Bun, or to install an updated helper.
-
-The extension and helper check their protocol versions when connecting. If they do not match, run the helper installer from the same release as the extension and retry; if the helper is newer, update the extension or install its matching helper. Existing conversations are preserved.
-
-The shared protocol version is recorded in `native-host/protocol-version.json` and is independent of the Firefox release version. Increment it whenever the protocol between the sidebar and native helper changes; package the matching extension and helper together. Claude Code's separate MCP protocol has its own compatibility requirements.
-
-The rename uses a new Firefox add-on ID and native host. Previous sidebar storage and conversations are not transferred; the old installation and conversation files remain in their original locations. If you no longer need the old helper, its installed uninstaller can remove it: `node ~/.config/claude-firefox-sidebar/uninstall.js`.
-
-To remove the native host registration and installed helper files, run `node ~/.config/firefox-tab-autopilot/uninstall.js` or `bun ~/.config/firefox-tab-autopilot/uninstall.js`. It leaves Claude Code and the Firefox add-on installed.
-
-For registration details, troubleshooting, and uninstall instructions, see the [native helper README](native-host/README.md).
+The shared protocol version in `native-host/protocol-version.json` is independent of the extension's release version. Increment it whenever the sidebar–helper protocol changes and package matching versions together. See the [native helper README](native-host/README.md) for implementation details.
 
 ## Project map
 
@@ -126,7 +94,7 @@ For registration details, troubleshooting, and uninstall instructions, see the [
 | `build-firefox-zip.py` | Builds the temporary Firefox add-on ZIP |
 | `vendor/` | Bundled markdown-it and DOMPurify browser builds and licenses |
 | `PLAN.md` | Project history and development notes |
-| `installer/windows/` | Experimental Windows installer and test-bundle sources |
+| `installer/windows/` | Windows installer and offline bundle sources |
 
 ### CSS purging
 

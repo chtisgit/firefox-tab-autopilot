@@ -12,6 +12,7 @@ BUNDLE = ROOT / 'installer/windows/tab-autopilot-windows-test.zip'
 EXPECTED_BUN_SHA256 = json.loads((ROOT / 'installer/windows/bun-release.json').read_text())['windowsX64Sha256']
 expected = {
     'install.ps1': ROOT / 'installer/windows/install.ps1',
+    'README.md': ROOT / 'installer/windows/README.md',
     'bun-release.json': ROOT / 'installer/windows/bun-release.json',
     'uninstall.ps1': ROOT / 'installer/windows/uninstall.ps1',
     'probe-ipc.js': ROOT / 'installer/windows/probe-ipc.js',
@@ -21,8 +22,6 @@ expected = {
     'payload/protocol-version.json': ROOT / 'native-host/protocol-version.json',
     'payload/tab-autopilot-test.zip': ROOT / 'tab-autopilot-test.zip',
 }
-if (ROOT / 'WINDOWS.md').is_file():
-    expected['WINDOWS.md'] = ROOT / 'WINDOWS.md'
 with zipfile.ZipFile(BUNDLE) as archive:
     assert archive.testzip() is None
     assert set(archive.namelist()) == set(expected) | {'payload/bun-windows-x64.zip'}

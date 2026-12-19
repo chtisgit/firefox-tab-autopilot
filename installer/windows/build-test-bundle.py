@@ -43,6 +43,7 @@ def main():
                 raise SystemExit(f'The extension ZIP has an outdated {name}. Rebuild with ./build.sh.')
     files = {
         WINDOWS / 'install.ps1': 'install.ps1',
+        WINDOWS / 'README.md': 'README.md',
         WINDOWS / 'bun-release.json': 'bun-release.json',
         WINDOWS / 'uninstall.ps1': 'uninstall.ps1',
         WINDOWS / 'probe-ipc.js': 'probe-ipc.js',
@@ -52,9 +53,6 @@ def main():
         version_file: 'payload/protocol-version.json',
         extension: 'payload/tab-autopilot-test.zip',
     }
-    # The optional local test guide is intentionally not tracked in Git.
-    if (ROOT / 'WINDOWS.md').is_file():
-        files[ROOT / 'WINDOWS.md'] = 'WINDOWS.md'
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(args.output, 'w', zipfile.ZIP_DEFLATED) as bundle:
         for source, destination in files.items():

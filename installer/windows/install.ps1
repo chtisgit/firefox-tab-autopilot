@@ -17,7 +17,7 @@ if ([string]::IsNullOrWhiteSpace($PSScriptRoot)) {
     try {
         [Net.ServicePointManager]::SecurityProtocol = $OldTls -bor [Net.SecurityProtocolType]::Tls12
         $headers = @{ 'User-Agent' = 'TabAutopilot-Installer' }
-        $commit = (Invoke-RestMethod -Uri 'https://api.github.com/repos/chtisgit/firefox-tab-autopilot/commits/windows' -Headers $headers -UseBasicParsing).sha
+        $commit = (Invoke-RestMethod -Uri 'https://api.github.com/repos/chtisgit/firefox-tab-autopilot/commits/v1.0.0' -Headers $headers -UseBasicParsing).sha
         if ($commit -notmatch '^[0-9a-f]{40}$') { throw 'GitHub did not return a valid source revision.' }
         $repoZip = Join-Path $DownloadDir 'source.zip'
         Invoke-WebRequest -Uri "https://github.com/chtisgit/firefox-tab-autopilot/archive/$commit.zip" -Headers $headers -UseBasicParsing -OutFile $repoZip
